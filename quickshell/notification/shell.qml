@@ -14,10 +14,10 @@ Scope {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#E4E4E7"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
 
     property int themeRounding: 22
     property int themeBorderSize: 2
@@ -26,7 +26,7 @@ Scope {
     property int animDuration: 220
 
     property color themeBackground: "#0d0e11"
-    property color themeSurface: Qt.rgba(0, 0, 0, 0.46)
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
 
     QtObject {
         id: animStyle
@@ -62,8 +62,9 @@ Scope {
                 let content = text()
                 let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
                 if (match && match[1]) {
-                    root.themeBorder = "#" + match[1]
-                    root.themePrimary = "#" + match[1]
+                    let hex = "#" + match[1]
+                    root.themeBorder = hex
+                    root.themePrimary = hex
                 }
             } catch (e) {}
         }
@@ -78,7 +79,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.max(14, parseInt(rMatch[1]))
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
             } catch (e) {}
@@ -265,7 +266,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                 }
             }
 
-            visible: localPopupModel.count > 0
+            visible: modelData !== null && localPopupModel.count > 0
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-notifications"
@@ -273,18 +274,11 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
             exclusiveZone: -1
 
             anchors { top: true }
-            margins { top: 52 }
+            margins { top: 54 }
 
-            implicitWidth: 416
-            implicitHeight: popupList.contentHeight
+            implicitWidth: 424
+            implicitHeight: Math.max(1, popupList.contentHeight)
             color: "transparent"
-
-            Behavior on implicitHeight {
-                NumberAnimation {
-                    duration: root.animEnabled ? animStyle.animDuration : 0
-                    easing.type: animStyle.smoothEasing
-                }
-            }
 
             ListView {
                 id: popupList
@@ -311,10 +305,10 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                         }
                         NumberAnimation {
                             property: "y"
-                            from: -14
+                            from: -12
                             to: 0
-                            duration: root.animEnabled ? animStyle.animDuration : 0
-                            easing.type: animStyle.smoothEasing
+                            duration: root.animEnabled ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
                 }
@@ -357,6 +351,16 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
 
                     property real lifeProgress: 1.0
                     property bool isHovered: cardMouse.containsMouse || closeMouse.containsMouse
+                    property bool settled: false
+
+                    Component.onCompleted: settleTimer.start()
+
+                    Timer {
+                        id: settleTimer
+                        interval: animStyle.enterDuration + 40
+                        repeat: false
+                        onTriggered: delegateRoot.settled = true
+                    }
 
                     NumberAnimation on lifeProgress {
                         from: 1.0
@@ -370,17 +374,17 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                     Rectangle {
                         id: card
                         width: parent.width
-                        height: cardContent.implicitHeight + 38
+                        height: cardContent.implicitHeight + 44
                         radius: root.themeRounding
                         color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                         border.width: root.themeBorderSize
                         border.color: delegateRoot.isHovered
-                                      ? Qt.alpha(root.themePrimary, 0.75)
-                                      : Qt.alpha(root.themePrimary, 0.40)
+                                      ? Qt.alpha(root.themePrimary, 0.65)
+                                      : Qt.alpha(root.themePrimary, 0.35)
                         antialiasing: true
                         clip: true
 
-                        layer.enabled: root.animEnabled
+                        layer.enabled: root.animEnabled && !delegateRoot.settled
                         layer.smooth: true
 
                         Behavior on border.color {
@@ -393,14 +397,14 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                         Rectangle {
                             id: innerSurface
                             anchors.fill: parent
-                            anchors.margins: 7
-                            radius: Math.max(10, root.themeRounding - 6)
+                            anchors.margins: 10
+                            radius: Math.max(10, root.themeRounding - 8)
                             color: delegateRoot.isHovered
-                                   ? Qt.rgba(0, 0, 0, 0.56)
+                                   ? Qt.rgba(0, 0, 0, 0.52)
                                    : root.themeSurface
                             border.width: 1
                             border.color: delegateRoot.isHovered
-                                          ? Qt.alpha(root.themePrimary, 0.35)
+                                          ? Qt.alpha(root.themePrimary, 0.38)
                                           : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
                             clip: true
@@ -444,8 +448,8 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                 spacing: 12
 
                                 Rectangle {
-                                    Layout.preferredWidth: 42
-                                    Layout.preferredHeight: 42
+                                    Layout.preferredWidth: 40
+                                    Layout.preferredHeight: 40
                                     Layout.alignment: Qt.AlignTop
                                     radius: delegateRoot.isHovered ? 13 : 11
                                     color: Qt.alpha(root.themePrimary, delegateRoot.isHovered ? 0.24 : 0.16)
@@ -506,7 +510,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                         text: root.getNotificationIcon(model.appName, model.summary)
                                         font.family: root.iconFontFamily
                                         color: root.themePrimary
-                                        font.pixelSize: 19
+                                        font.pixelSize: 18
                                     }
                                 }
 
@@ -574,7 +578,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                         elide: Text.ElideRight
                                         maximumLineCount: 1
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.90)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.85)
                                     }
 
                                     Text {
@@ -590,16 +594,16 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                         elide: Text.ElideRight
                                         maximumLineCount: 2
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
                                     }
                                 }
 
                                 Rectangle {
                                     id: closeBtn
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
+                                    Layout.preferredWidth: 30
+                                    Layout.preferredHeight: 30
                                     Layout.alignment: Qt.AlignTop
-                                    radius: closeMouse.containsMouse ? 10 : 8
+                                    radius: closeMouse.containsMouse ? 11 : 9
                                     color: closeMouse.containsMouse
                                            ? Qt.alpha(root.themePrimary, 0.25)
                                            : Qt.rgba(0, 0, 0, 0.45)
@@ -666,10 +670,10 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                 anchors.bottom: parent.bottom
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
-                                anchors.bottomMargin: 5
+                                anchors.bottomMargin: 6
                                 height: 3
                                 radius: 1.5
-                                color: Qt.rgba(255, 255, 255, 0.10)
+                                color: Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 Rectangle {

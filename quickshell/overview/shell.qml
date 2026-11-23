@@ -14,9 +14,9 @@ Scope {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
     property color themeTextMuted: "#D4D4D8"
     property color themeBackground: "#0d0e11"
 
@@ -66,6 +66,12 @@ Scope {
         if (!pathStr || pathStr.length === 0) return ""
         if (pathStr.startsWith("file://")) return pathStr
         return "file://" + pathStr
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        onActivated: root.dismissMenu()
     }
 
     FileView {
@@ -118,7 +124,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.min(Math.max(parseInt(rMatch[1]) + 4, 16), 28)
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
             } catch (e) {}
@@ -631,267 +637,533 @@ print(json.dumps({"wallpaper": wallpaper, "thumb": thumb, "workspaces": result})
             id: overviewWindow
             required property var modelData
 
-            property bool isTargetMonitor: root.activeCursorMonitor !== "" && modelData.name === root.activeCursorMonitor
+            property bool isTargetMonitor: modelData && root.activeCursorMonitor !== "" && modelData.name === root.activeCursorMonitor
 
             screen: modelData
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-overview"
-
             WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             exclusiveZone: -1
 
-            visible: isTargetMonitor && !root.isClosing
+            visible: modelData !== null && isTargetMonitor && !root.isClosing
+
+            property int cardWidth: Math.max(1, Math.round(cardColumn.implicitWidth + 52))
+            property int cardHeight: Math.max(1, Math.round(cardColumn.implicitHeight + 48))
+
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    mainContainer.forceActiveFocus()
+                }
+            }
+
+            onIsTargetMonitorChanged: {
+                if (isTargetMonitor) {
+                    mainContainer.forceActiveFocus()
+                }
+            }
+
+            Shortcut {
+                sequence: "Escape"
+                context: Qt.ApplicationShortcut
+                onActivated: root.dismissMenu()
+            }
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
 
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
             Item {
+                id: mainContainer
                 anchors.fill: parent
-                visible: isTargetMonitor && !root.isClosing
+                focus: isTargetMonitor
+                enabled: !root.isClosing
 
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: !root.isClosing
-                    onClicked: root.dismissMenu()
+                property bool settled: false
+                property bool activeVisibility: root.panelVisible
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
+
+                Component.onCompleted: {
+                    if (isTargetMonitor) forceActiveFocus()
                 }
 
-                Item {
-                    id: mainContainer
+                onActiveVisibilityChanged: {
+                    if (activeVisibility) {
+                        settled = false
+                        settleTimer.restart()
+                    }
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 40
+                    repeat: false
+                    onTriggered: mainContainer.settled = true
+                }
+
+                Keys.onPressed: (event) => {
+                    if (root.isClosing) return
+                    if (event.key === Qt.Key_Escape) {
+                        root.dismissMenu()
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
+                        if (root.workspaceList.length > 0) {
+                            root.selectedIndex = (root.selectedIndex - 1 + root.workspaceList.length) % root.workspaceList.length
+                        }
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Right || event.key === Qt.Key_L || event.key === Qt.Key_Tab) {
+                        if (root.workspaceList.length > 0) {
+                            root.selectedIndex = (root.selectedIndex + 1) % root.workspaceList.length
+                        }
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Backtab) {
+                        if (root.workspaceList.length > 0) {
+                            root.selectedIndex = (root.selectedIndex - 1 + root.workspaceList.length) % root.workspaceList.length
+                        }
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Up || event.key === Qt.Key_K) {
+                        if (root.selectedIndex - 5 >= 0) {
+                            root.selectedIndex -= 5
+                        }
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Down || event.key === Qt.Key_J) {
+                        if (root.selectedIndex + 5 < root.workspaceList.length) {
+                            root.selectedIndex += 5
+                        }
+                        event.accepted = true
+                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                        if (root.workspaceList && root.workspaceList.length > root.selectedIndex) {
+                            root.switchToWorkspace(root.workspaceList[root.selectedIndex])
+                        }
+                        event.accepted = true
+                    } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
+                        let targetNum = event.key - Qt.Key_1 + 1
+                        for (let i = 0; i < root.workspaceList.length; i++) {
+                            if (root.workspaceList[i].id === targetNum && !root.workspaceList[i].isSpecial) {
+                                root.selectedIndex = i
+                                root.switchToWorkspace(root.workspaceList[i])
+                                event.accepted = true
+                                return
+                            }
+                        }
+                    } else if (event.key === Qt.Key_0) {
+                        for (let i = 0; i < root.workspaceList.length; i++) {
+                            if (root.workspaceList[i].id === 10 && !root.workspaceList[i].isSpecial) {
+                                root.selectedIndex = i
+                                root.switchToWorkspace(root.workspaceList[i])
+                                event.accepted = true
+                                return
+                            }
+                        }
+                    }
+                }
+
+                opacity: root.panelVisible ? 1.0 : 0.0
+                scale: root.panelVisible ? 1.0 : 0.94
+
+                transform: Translate {
+                    y: root.panelVisible ? 0 : 12
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
+                        }
+                    }
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
+                    }
+                }
+
+                Rectangle {
+                    id: cardRect
+                    anchors.fill: parent
+                    radius: root.themeRounding
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    border.width: root.themeBorderSize
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
+                    antialiasing: true
+                    clip: true
+                }
+
+                ColumnLayout {
+                    id: cardColumn
                     anchors.centerIn: parent
-                    implicitWidth: cardColumn.implicitWidth + 52
-                    implicitHeight: cardColumn.implicitHeight + 48
+                    spacing: 20
 
-                    focus: isTargetMonitor
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
 
-                    Component.onCompleted: {
-                        if (isTargetMonitor) forceActiveFocus()
-                    }
+                        Rectangle {
+                            width: 40
+                            height: 40
+                            radius: headerIconHover.hovered ? 14 : 11
+                            color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.24 : 0.16)
+                            border.width: 1
+                            border.color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.65 : 0.35)
+                            antialiasing: true
+                            scale: headerIconHover.hovered ? 1.05 : 1.0
 
-                    Keys.onPressed: (event) => {
-                        if (root.isClosing) return
-                        if (event.key === Qt.Key_Escape) {
-                            root.dismissMenu()
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
-                            if (root.workspaceList.length > 0) {
-                                root.selectedIndex = (root.selectedIndex - 1 + root.workspaceList.length) % root.workspaceList.length
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_L || event.key === Qt.Key_Tab) {
-                            if (root.workspaceList.length > 0) {
-                                root.selectedIndex = (root.selectedIndex + 1) % root.workspaceList.length
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Backtab) {
-                            if (root.workspaceList.length > 0) {
-                                root.selectedIndex = (root.selectedIndex - 1 + root.workspaceList.length) % root.workspaceList.length
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_K) {
-                            if (root.selectedIndex - 5 >= 0) {
-                                root.selectedIndex -= 5
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Down || event.key === Qt.Key_J) {
-                            if (root.selectedIndex + 5 < root.workspaceList.length) {
-                                root.selectedIndex += 5
-                            }
-                            event.accepted = true
-                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                            if (root.workspaceList && root.workspaceList.length > root.selectedIndex) {
-                                root.switchToWorkspace(root.workspaceList[root.selectedIndex])
-                            }
-                            event.accepted = true
-                        } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
-                            let targetNum = event.key - Qt.Key_1 + 1
-                            for (let i = 0; i < root.workspaceList.length; i++) {
-                                if (root.workspaceList[i].id === targetNum && !root.workspaceList[i].isSpecial) {
-                                    root.selectedIndex = i
-                                    root.switchToWorkspace(root.workspaceList[i])
-                                    event.accepted = true
-                                    return
+                            HoverHandler { id: headerIconHover }
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
                                 }
                             }
-                        } else if (event.key === Qt.Key_0) {
-                            for (let i = 0; i < root.workspaceList.length; i++) {
-                                if (root.workspaceList[i].id === 10 && !root.workspaceList[i].isSpecial) {
-                                    root.selectedIndex = i
-                                    root.switchToWorkspace(root.workspaceList[i])
-                                    event.accepted = true
-                                    return
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
                                 }
                             }
-                        }
-                    }
-
-                    Rectangle {
-                        id: cardRect
-                        anchors.fill: parent
-
-                        radius: root.themeRounding
-                        color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                        border.width: root.themeBorderSize
-                        border.color: Qt.alpha(root.themePrimary, 0.35)
-                        antialiasing: true
-                        clip: true
-                        enabled: !root.isClosing
-
-                        property bool settled: false
-                        property bool activeVisibility: root.panelVisible
-
-                        layer.enabled: root.animEnabled && !settled && !root.isClosing
-                        layer.smooth: true
-
-                        onActiveVisibilityChanged: {
-                            if (activeVisibility) {
-                                settled = false
-                                settleTimer.restart()
-                            }
-                        }
-
-                        Timer {
-                            id: settleTimer
-                            interval: animStyle.enterDuration + 40
-                            repeat: false
-                            onTriggered: cardRect.settled = true
-                        }
-
-                        opacity: root.panelVisible ? 1.0 : 0.0
-
-                        transform: [
-                            Scale {
-                                origin.x: cardRect.width / 2
-                                origin.y: cardRect.height / 2
-                                xScale: root.panelVisible ? 1.0 : 0.94
-                                yScale: root.panelVisible ? 1.0 : 0.94
-
-                                Behavior on xScale {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                                Behavior on yScale {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                            },
-                            Translate {
-                                y: root.panelVisible ? 0 : 12
-
-                                Behavior on y {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
                                 }
                             }
-                        ]
-
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.fadeDuration : 0
-                                easing.type: animStyle.smoothEasing
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
                             }
-                        }
 
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: (mouse) => mouse.accepted = true
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰕮"
+                                font.family: root.iconFontFamily
+                                color: root.themePrimary
+                                font.pixelSize: 19
+                            }
                         }
 
                         ColumnLayout {
-                            id: cardColumn
-                            anchors.centerIn: parent
-                            spacing: 20
+                            spacing: 2
+                            Layout.alignment: Qt.AlignVCenter
 
                             RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 12
+                                spacing: 10
+
+                                Text {
+                                    text: "Workspace Overview"
+                                    font.family: root.fontFamily
+                                    color: root.themeText
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                }
 
                                 Rectangle {
-                                    width: 40
-                                    height: 40
-                                    radius: headerIconHover.hovered ? 14 : 12
-                                    color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.24 : 0.16)
+                                    property bool hasWins: root.totalWindowsCount > 0
+                                    visible: opacity > 0.01
+                                    opacity: hasWins ? 1.0 : 0.0
+                                    scale: hasWins ? 1.0 : 0.85
+                                    Layout.preferredWidth: winCountBadge.implicitWidth + 14
+                                    Layout.preferredHeight: 20
+                                    radius: 10
+                                    color: Qt.alpha(root.themePrimary, 0.24)
                                     border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.65 : 0.35)
+                                    border.color: Qt.alpha(root.themePrimary, 0.45)
                                     antialiasing: true
-                                    scale: headerIconHover.hovered ? 1.05 : 1.0
 
-                                    HoverHandler { id: headerIconHover }
-
+                                    Behavior on opacity {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                     Behavior on scale {
                                         NumberAnimation {
                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
-                                    Behavior on radius {
+                                    Behavior on Layout.preferredWidth {
                                         NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on border.color {
-                                        ColorAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
 
                                     Text {
+                                        id: winCountBadge
                                         anchors.centerIn: parent
-                                        text: "󰕮"
-                                        font.family: root.iconFontFamily
+                                        text: root.totalWindowsCount + (root.totalWindowsCount === 1 ? " window" : " windows")
+                                        font.family: root.fontFamily
                                         color: root.themePrimary
-                                        font.pixelSize: 19
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Select a workspace to switch focus"
+                                font.family: root.fontFamily
+                                color: root.themeTextMuted
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            Layout.preferredWidth: escRow.implicitWidth + 20
+                            Layout.preferredHeight: 34
+                            radius: closeBtnArea.containsMouse ? 11 : 9
+                            color: closeBtnArea.containsMouse ? Qt.alpha(root.themePrimary, 0.25) : Qt.rgba(0, 0, 0, 0.42)
+                            border.width: 1
+                            border.color: closeBtnArea.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+                            scale: closeBtnArea.pressed ? 0.92 : (closeBtnArea.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            RowLayout {
+                                id: escRow
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Rectangle {
+                                    width: 28
+                                    height: 18
+                                    radius: 5
+                                    color: Qt.alpha(root.themePrimary, 0.20)
+                                    border.width: 1
+                                    border.color: Qt.alpha(root.themePrimary, 0.45)
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "ESC"
+                                        font.family: root.fontFamily
+                                        color: root.themePrimary
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
                                     }
                                 }
 
+                                Text {
+                                    text: "Close"
+                                    font.family: root.fontFamily
+                                    color: root.themeText
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                }
+                            }
+
+                            MouseArea {
+                                id: closeBtnArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.dismissMenu()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Qt.rgba(255, 255, 255, 0.12)
+                    }
+
+                    Grid {
+                        columns: 5
+                        spacing: 14
+                        Layout.alignment: Qt.AlignHCenter
+
+                        Repeater {
+                            model: root.workspaceList
+
+                            delegate: Item {
+                                id: cardItem
+                                required property var modelData
+                                required property int index
+
+                                width: 224
+                                height: 142
+
+                                property bool isSelected: index === root.selectedIndex
+                                property bool isActiveWs: modelData.isActive
+                                property int winCount: modelData.windows ? modelData.windows.length : 0
+                                property int cardRadius: Math.max(10, root.themeRounding - 6)
+
+                                z: (cardMouse.containsMouse || cardItem.isSelected) ? 10 : (cardItem.isActiveWs ? 5 : 1)
+                                scale: cardMouse.pressed ? 0.97 : ((cardMouse.containsMouse || cardItem.isSelected) ? 1.03 : 1.0)
+
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+
+                                Item {
+                                    id: bgContainer
+                                    anchors.fill: parent
+                                    layer.enabled: true
+                                    layer.effect: MultiEffect {
+                                        maskEnabled: true
+                                        maskSource: cardMask
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: Qt.rgba(0, 0, 0, 0.42)
+                                    }
+
+                                    Image {
+                                        id: cardWpImg
+                                        anchors.fill: parent
+                                        source: root.formatFileUrl(root.wallpaperThumbPath !== "" ? root.wallpaperThumbPath : root.wallpaperPath)
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        cache: true
+                                        visible: opacity > 0.01
+                                        opacity: (status === Image.Ready && source !== "") ? 1.0 : 0.0
+                                        antialiasing: true
+
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: "#000000"
+                                        opacity: cardItem.isSelected ? 0.24 : (cardItem.isActiveWs ? 0.30 : 0.46)
+
+                                        Behavior on opacity {
+                                            NumberAnimation {
+                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.top: parent.top
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        height: 54
+                                        gradient: Gradient {
+                                            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.72) }
+                                            GradientStop { position: 0.65; color: Qt.rgba(0, 0, 0, 0.28) }
+                                            GradientStop { position: 1.0; color: "transparent" }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: Qt.alpha(root.themePrimary, cardItem.isSelected ? 0.14 : 0.0)
+
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: cardMask
+                                    anchors.fill: parent
+                                    radius: cardItem.cardRadius
+                                    color: "black"
+                                    visible: false
+                                    layer.enabled: true
+                                }
+
                                 ColumnLayout {
-                                    spacing: 2
-                                    Layout.alignment: Qt.AlignVCenter
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 8
+                                    z: 2
 
                                     RowLayout {
-                                        spacing: 10
+                                        Layout.fillWidth: true
+                                        spacing: 6
 
                                         Text {
-                                            text: "Workspace Overview"
+                                            text: modelData.name
                                             font.family: root.fontFamily
-                                            color: "#FFFFFF"
-                                            font.pixelSize: 20
+                                            color: modelData.isSpecial ? "#facc15" : root.themeText
+                                            font.pixelSize: 13
                                             font.weight: Font.Bold
                                             style: Text.Raised
                                             styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
                                         }
 
                                         Rectangle {
-                                            property bool hasWins: root.totalWindowsCount > 0
                                             visible: opacity > 0.01
-                                            opacity: hasWins ? 1.0 : 0.0
-                                            scale: hasWins ? 1.0 : 0.85
-                                            Layout.preferredWidth: winCountBadge.implicitWidth + 14
-                                            Layout.preferredHeight: 20
-                                            radius: 10
-                                            color: Qt.alpha(root.themePrimary, 0.24)
-                                            border.width: 1
-                                            border.color: Qt.alpha(root.themePrimary, 0.45)
+                                            opacity: cardItem.isActiveWs ? 1.0 : 0.0
+                                            scale: cardItem.isActiveWs ? 1.0 : 0.75
+                                            Layout.preferredWidth: activeLabel.implicitWidth + 12
+                                            Layout.preferredHeight: 18
+                                            radius: 9
+                                            color: root.themePrimary
                                             antialiasing: true
 
                                             Behavior on opacity {
@@ -906,455 +1178,187 @@ print(json.dumps({"wallpaper": wallpaper, "thumb": thumb, "workspaces": result})
                                                     easing.type: animStyle.smoothEasing
                                                 }
                                             }
-                                            Behavior on Layout.preferredWidth {
-                                                NumberAnimation {
-                                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
-                                                    easing.type: animStyle.smoothEasing
-                                                }
-                                            }
 
                                             Text {
-                                                id: winCountBadge
-                                                anchors.centerIn: parent
-                                                text: root.totalWindowsCount + (root.totalWindowsCount === 1 ? " window" : " windows")
+                                                id: activeLabel
+                                                text: "ACTIVE"
                                                 font.family: root.fontFamily
-                                                color: root.themePrimary
+                                                color: "#0d0e11"
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                                anchors.centerIn: parent
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillHeight: true }
+
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 7
+                                        visible: cardItem.winCount > 0
+
+                                        Repeater {
+                                            model: modelData.windows.slice(0, 7)
+
+                                            delegate: Rectangle {
+                                                required property var modelData
+
+                                                width: 36
+                                                height: 36
+                                                radius: 10
+                                                color: iconMouse.containsMouse
+                                                       ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.85)
+                                                       : Qt.rgba(0, 0, 0, 0.55)
+                                                border.width: 1
+                                                border.color: iconMouse.containsMouse
+                                                              ? root.themePrimary
+                                                              : Qt.rgba(255, 255, 255, 0.16)
+                                                antialiasing: true
+                                                scale: iconMouse.containsMouse ? 1.08 : 1.0
+
+                                                Behavior on scale {
+                                                    NumberAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on border.color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+
+                                                Image {
+                                                    id: imgIcon
+                                                    anchors.centerIn: parent
+                                                    width: 22
+                                                    height: 22
+                                                    sourceSize: Qt.size(44, 44)
+                                                    source: root.formatFileUrl(modelData.icon)
+                                                    fillMode: Image.PreserveAspectFit
+                                                    smooth: true
+                                                    asynchronous: true
+                                                    visible: modelData.icon !== "" && status === Image.Ready
+                                                    antialiasing: true
+                                                }
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    visible: modelData.icon === "" || imgIcon.status !== Image.Ready
+                                                    text: modelData.class.substring(0, 2).toUpperCase()
+                                                    font.family: root.fontFamily
+                                                    color: root.themeText
+                                                    font.pixelSize: 11
+                                                    font.weight: Font.Bold
+                                                }
+
+                                                ToolTip.visible: iconMouse.containsMouse
+                                                ToolTip.delay: 150
+                                                ToolTip.text: modelData.class + (modelData.title ? ": " + modelData.title : "")
+
+                                                MouseArea {
+                                                    id: iconMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    acceptedButtons: Qt.NoButton
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            visible: cardItem.winCount > 7
+                                            width: 36
+                                            height: 36
+                                            radius: 10
+                                            color: Qt.rgba(0, 0, 0, 0.65)
+                                            border.width: 1
+                                            border.color: root.themePrimary
+                                            antialiasing: true
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "+" + (cardItem.winCount - 7)
+                                                font.family: root.fontFamily
+                                                color: root.themeText
                                                 font.pixelSize: 11
                                                 font.weight: Font.Bold
                                             }
                                         }
                                     }
-
-                                    Text {
-                                        text: "Select a workspace to switch focus"
-                                        font.family: root.fontFamily
-                                        color: root.themeTextMuted
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                    }
                                 }
-
-                                Item { Layout.fillWidth: true }
 
                                 Rectangle {
-                                    Layout.preferredWidth: escRow.implicitWidth + 20
-                                    Layout.preferredHeight: 32
-                                    radius: 10
-                                    color: closeBtnArea.containsMouse ? Qt.alpha(root.themePrimary, 0.25) : Qt.rgba(0, 0, 0, 0.45)
-                                    border.width: 1
-                                    border.color: closeBtnArea.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.14)
+                                    anchors.fill: parent
+                                    radius: cardItem.cardRadius
+                                    color: "transparent"
+                                    border.width: cardItem.isSelected ? 2 : (cardItem.isActiveWs ? 1.5 : 1)
+                                    border.color: cardItem.isSelected
+                                                  ? root.themePrimary
+                                                  : (cardItem.isActiveWs
+                                                     ? Qt.alpha(root.themePrimary, 0.72)
+                                                     : Qt.rgba(255, 255, 255, 0.14))
                                     antialiasing: true
-                                    scale: closeBtnArea.pressed ? 0.92 : (closeBtnArea.containsMouse ? 1.05 : 1.0)
+                                    z: 10
 
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
                                     Behavior on border.color {
                                         ColorAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
+                                }
 
-                                    RowLayout {
-                                        id: escRow
-                                        anchors.centerIn: parent
-                                        spacing: 6
-
-                                        Rectangle {
-                                            width: 28
-                                            height: 18
-                                            radius: 5
-                                            color: Qt.alpha(root.themePrimary, 0.20)
-                                            border.width: 1
-                                            border.color: Qt.alpha(root.themePrimary, 0.45)
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "ESC"
-                                                font.family: root.fontFamily
-                                                color: root.themePrimary
-                                                font.pixelSize: 9
-                                                font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        Text {
-                                            text: "Close"
-                                            font.family: root.fontFamily
-                                            color: "#FFFFFF"
-                                            font.pixelSize: 12
-                                            font.weight: Font.DemiBold
-                                            style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                MouseArea {
+                                    id: cardMouse
+                                    anchors.fill: parent
+                                    z: 100
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onPositionChanged: {
+                                        if (root.selectedIndex !== index) {
+                                            root.selectedIndex = index
                                         }
                                     }
-
-                                    MouseArea {
-                                        id: closeBtnArea
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.dismissMenu()
+                                    onClicked: {
+                                        let wsTarget = (root.workspaceList && root.workspaceList.length > index) ? root.workspaceList[index] : modelData
+                                        root.switchToWorkspace(wsTarget)
                                     }
                                 }
                             }
+                        }
+                    }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                color: Qt.rgba(255, 255, 255, 0.1)
-                            }
+                    Rectangle {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: footerRow.implicitWidth + 28
+                        Layout.preferredHeight: 32
+                        radius: 10
+                        color: Qt.rgba(0, 0, 0, 0.42)
+                        border.width: 1
+                        border.color: Qt.rgba(255, 255, 255, 0.12)
+                        antialiasing: true
 
-                            Grid {
-                                columns: 5
-                                spacing: 14
-                                Layout.alignment: Qt.AlignHCenter
+                        RowLayout {
+                            id: footerRow
+                            anchors.centerIn: parent
+                            spacing: 8
 
-                                Repeater {
-                                    model: root.workspaceList
-
-                                    delegate: Item {
-                                        id: cardItem
-                                        required property var modelData
-                                        required property int index
-
-                                        width: 224
-                                        height: 142
-
-                                        property bool isSelected: index === root.selectedIndex
-                                        property bool isActiveWs: modelData.isActive
-                                        property int winCount: modelData.windows ? modelData.windows.length : 0
-                                        property int cardRadius: Math.max(12, root.themeRounding - 6)
-
-                                        z: (cardMouse.containsMouse || cardItem.isSelected) ? 10 : (cardItem.isActiveWs ? 5 : 1)
-                                        scale: cardMouse.pressed ? 0.97 : ((cardMouse.containsMouse || cardItem.isSelected) ? 1.03 : 1.0)
-
-                                        Behavior on scale {
-                                            NumberAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-
-                                        Item {
-                                            id: bgContainer
-                                            anchors.fill: parent
-                                            layer.enabled: true
-                                            layer.effect: MultiEffect {
-                                                maskEnabled: true
-                                                maskSource: cardMask
-                                            }
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: Qt.alpha(root.themeBackground, 0.75)
-                                            }
-
-                                            Image {
-                                                id: cardWpImg
-                                                anchors.fill: parent
-                                                source: root.formatFileUrl(root.wallpaperThumbPath !== "" ? root.wallpaperThumbPath : root.wallpaperPath)
-                                                fillMode: Image.PreserveAspectCrop
-                                                asynchronous: true
-                                                cache: true
-                                                visible: opacity > 0.01
-                                                opacity: (status === Image.Ready && source !== "") ? 1.0 : 0.0
-                                                antialiasing: true
-
-                                                Behavior on opacity {
-                                                    NumberAnimation {
-                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                        easing.type: animStyle.smoothEasing
-                                                    }
-                                                }
-                                            }
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: "#000000"
-                                                opacity: cardItem.isSelected ? 0.22 : (cardItem.isActiveWs ? 0.28 : 0.42)
-
-                                                Behavior on opacity {
-                                                    NumberAnimation {
-                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                        easing.type: animStyle.smoothEasing
-                                                    }
-                                                }
-                                            }
-
-                                            Rectangle {
-                                                anchors.top: parent.top
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                height: 54
-                                                gradient: Gradient {
-                                                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.72) }
-                                                    GradientStop { position: 0.65; color: Qt.rgba(0, 0, 0, 0.28) }
-                                                    GradientStop { position: 1.0; color: "transparent" }
-                                                }
-                                            }
-
-                                            Rectangle {
-                                                anchors.fill: parent
-                                                color: Qt.alpha(root.themePrimary, cardItem.isSelected ? 0.12 : 0.0)
-
-                                                Behavior on color {
-                                                    ColorAnimation {
-                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                        easing.type: animStyle.smoothEasing
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            id: cardMask
-                                            anchors.fill: parent
-                                            radius: cardItem.cardRadius
-                                            color: "black"
-                                            visible: false
-                                            layer.enabled: true
-                                        }
-
-                                        ColumnLayout {
-                                            anchors.fill: parent
-                                            anchors.margins: 12
-                                            spacing: 8
-                                            z: 2
-
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 6
-
-                                                Text {
-                                                    text: modelData.name
-                                                    font.family: root.fontFamily
-                                                    color: modelData.isSpecial ? "#facc15" : "#FFFFFF"
-                                                    font.pixelSize: 13
-                                                    font.weight: Font.Bold
-                                                    style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.9)
-                                                    elide: Text.ElideRight
-                                                    Layout.fillWidth: true
-                                                }
-
-                                                Rectangle {
-                                                    visible: opacity > 0.01
-                                                    opacity: cardItem.isActiveWs ? 1.0 : 0.0
-                                                    scale: cardItem.isActiveWs ? 1.0 : 0.75
-                                                    Layout.preferredWidth: activeLabel.implicitWidth + 12
-                                                    Layout.preferredHeight: 18
-                                                    radius: 9
-                                                    color: root.themePrimary
-                                                    antialiasing: true
-
-                                                    Behavior on opacity {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on scale {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        id: activeLabel
-                                                        text: "ACTIVE"
-                                                        font.family: root.fontFamily
-                                                        color: "#000000"
-                                                        font.pixelSize: 9
-                                                        font.weight: Font.Bold
-                                                        anchors.centerIn: parent
-                                                    }
-                                                }
-                                            }
-
-                                            Item { Layout.fillHeight: true }
-
-                                            Flow {
-                                                Layout.fillWidth: true
-                                                spacing: 7
-                                                visible: cardItem.winCount > 0
-
-                                                Repeater {
-                                                    model: modelData.windows.slice(0, 7)
-
-                                                    delegate: Rectangle {
-                                                        required property var modelData
-
-                                                        width: 36
-                                                        height: 36
-                                                        radius: 10
-                                                        color: iconMouse.containsMouse
-                                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.85)
-                                                               : Qt.rgba(0.05, 0.05, 0.07, 0.76)
-                                                        border.width: 1
-                                                        border.color: iconMouse.containsMouse
-                                                                      ? root.themePrimary
-                                                                      : Qt.rgba(255, 255, 255, 0.22)
-                                                        antialiasing: true
-                                                        scale: iconMouse.containsMouse ? 1.08 : 1.0
-
-                                                        Behavior on scale {
-                                                            NumberAnimation {
-                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                                easing.type: animStyle.smoothEasing
-                                                            }
-                                                        }
-                                                        Behavior on color {
-                                                            ColorAnimation {
-                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                                easing.type: animStyle.smoothEasing
-                                                            }
-                                                        }
-                                                        Behavior on border.color {
-                                                            ColorAnimation {
-                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                                easing.type: animStyle.smoothEasing
-                                                            }
-                                                        }
-
-                                                        Image {
-                                                            id: imgIcon
-                                                            anchors.centerIn: parent
-                                                            width: 22
-                                                            height: 22
-                                                            sourceSize: Qt.size(44, 44)
-                                                            source: root.formatFileUrl(modelData.icon)
-                                                            fillMode: Image.PreserveAspectFit
-                                                            smooth: true
-                                                            asynchronous: true
-                                                            visible: modelData.icon !== "" && status === Image.Ready
-                                                            antialiasing: true
-                                                        }
-
-                                                        Text {
-                                                            anchors.centerIn: parent
-                                                            visible: modelData.icon === "" || imgIcon.status !== Image.Ready
-                                                            text: modelData.class.substring(0, 2).toUpperCase()
-                                                            font.family: root.fontFamily
-                                                            color: "#FFFFFF"
-                                                            font.pixelSize: 11
-                                                            font.weight: Font.Bold
-                                                        }
-
-                                                        ToolTip.visible: iconMouse.containsMouse
-                                                        ToolTip.delay: 150
-                                                        ToolTip.text: modelData.class + (modelData.title ? ": " + modelData.title : "")
-
-                                                        MouseArea {
-                                                            id: iconMouse
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            acceptedButtons: Qt.NoButton
-                                                        }
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    visible: cardItem.winCount > 7
-                                                    width: 36
-                                                    height: 36
-                                                    radius: 10
-                                                    color: Qt.rgba(0.05, 0.05, 0.07, 0.82)
-                                                    border.width: 1
-                                                    border.color: root.themePrimary
-                                                    antialiasing: true
-
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "+" + (cardItem.winCount - 7)
-                                                        font.family: root.fontFamily
-                                                        color: "#FFFFFF"
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.Bold
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            radius: cardItem.cardRadius
-                                            color: "transparent"
-                                            border.width: cardItem.isSelected ? Math.max(2, root.themeBorderSize + 1) : (cardItem.isActiveWs ? 2 : 1)
-                                            border.color: cardItem.isSelected
-                                                          ? root.themePrimary
-                                                          : (cardItem.isActiveWs
-                                                             ? Qt.alpha(root.themePrimary, 0.78)
-                                                             : Qt.rgba(255, 255, 255, 0.22))
-                                            antialiasing: true
-                                            z: 10
-
-                                            Behavior on border.color {
-                                                ColorAnimation {
-                                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                    easing.type: animStyle.smoothEasing
-                                                }
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: cardMouse
-                                            anchors.fill: parent
-                                            z: 100
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onPositionChanged: {
-                                                if (root.selectedIndex !== index) {
-                                                    root.selectedIndex = index
-                                                }
-                                            }
-                                            onClicked: {
-                                                let wsTarget = (root.workspaceList && root.workspaceList.length > index) ? root.workspaceList[index] : modelData
-                                                root.switchToWorkspace(wsTarget)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: footerRow.implicitWidth + 28
-                                Layout.preferredHeight: 32
-                                radius: 10
-                                color: Qt.rgba(0, 0, 0, 0.45)
-                                border.width: 1
-                                border.color: Qt.rgba(255, 255, 255, 0.12)
-                                antialiasing: true
-
-                                RowLayout {
-                                    id: footerRow
-                                    anchors.centerIn: parent
-                                    spacing: 8
-
-                                    Text {
-                                        text: "Arrow Keys / 0-9 / Mouse to navigate  •  Enter / Click to switch  •  Esc to exit"
-                                        font.family: root.fontFamily
-                                        color: root.themeTextMuted
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                    }
-                                }
+                            Text {
+                                text: "Arrow Keys / 0-9 / Mouse to navigate  •  Enter / Click to switch  •  Esc to exit"
+                                font.family: root.fontFamily
+                                color: root.themeTextMuted
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
                             }
                         }
                     }

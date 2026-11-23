@@ -5,37 +5,57 @@ import Quickshell.Hyprland
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Effects
 
 Scope {
     id: root
 
     QtObject {
         id: animStyle
-        property int animDuration: root.animDuration > 0 ? root.animDuration : 380
-        property int fadeDuration: 240
-        property var bounceEasing: Easing.OutBack
-        property var fadeEasing: Easing.OutCubic
-        property real overshoot: 0.15
+        property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
+        property int enterDuration: Math.round(base * 1.35)
+        property int exitDuration: Math.round(base * 1.05)
+        property int animDuration: base
+        property int morphDuration: Math.round(base * 1.25)
+        property int fadeDuration: Math.round(base * 0.85)
+        property int microDuration: Math.round(base * 0.65)
+        property int scaleDuration: Math.round(base * 1.1)
+        property var smoothEasing: Easing.OutQuint
+        property var expoEasing: Easing.OutExpo
+        property var exitEasing: Easing.OutQuint
     }
 
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.04, 0.04, 0.06, 0.65)
-    property color themePrimary: "#ffffff"
-    property color themeBorder: "#ffffff"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
-    property int themeRounding: 20
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themePrimary: "#ffb3af"
+    property color themeBorder: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
+    property int themeRounding: 22
     property int themeBorderSize: 2
-    property real themeBgAlpha: 0.5
+    property real themeBgAlpha: 0.25
     property bool animEnabled: true
-    property int animDuration: 380
+    property int animDuration: 220
 
     property bool isProcessing: false
+    property bool isClosing: false
     property string imageTimestamp: Date.now().toString()
     property string targetMonitorName: Quickshell.env("CIRCLE_MONITOR") || ""
+
+    function mixColor(c1, c2, ratio, alphaVal) {
+        let col1 = Qt.color(c1)
+        let col2 = Qt.color(c2)
+        let r = col1.r * (1 - ratio) + col2.r * ratio
+        let g = col1.g * (1 - ratio) + col2.g * ratio
+        let b = col1.b * (1 - ratio) + col2.b * ratio
+        return Qt.rgba(r, g, b, alphaVal)
+    }
+
+    readonly property color glassLuminousTop: mixColor("#FFFFFF", root.themePrimary, 0.28, 0.26)
+    readonly property color glassCausticBottom: Qt.alpha(root.themePrimary, 0.20)
 
     FileView {
         id: colorFile
@@ -45,12 +65,14 @@ Scope {
         onLoaded: {
             try {
                 let content = text()
-                let borderMatch = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
+                let borderMatch = content.match(/active_border\s*=\s*"rgba?\(([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}\)"/) ||
+                                  content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}"/)
                 if (borderMatch && borderMatch[1]) {
                     root.themeBorder = "#" + borderMatch[1]
                     root.themePrimary = "#" + borderMatch[1]
                 }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
+                let bgMatch = content.match(/background\s*=\s*"rgba?\(([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}\)"/) ||
+                              content.match(/background\s*=\s*"#([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}"/)
                 if (bgMatch && bgMatch[1]) {
                     root.themeBackground = "#" + bgMatch[1]
                 }
@@ -67,7 +89,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
+                if (rMatch && rMatch[1]) root.themeRounding = Math.max(14, parseInt(rMatch[1]))
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
             } catch (e) {}
@@ -113,6 +135,8 @@ Scope {
     }
 
     function quitApp() {
+        if (root.isClosing) return
+        root.isClosing = true
         execProcess.running = false
         quitTimer.start()
     }
@@ -165,11 +189,11 @@ Scope {
             screen: modelData
 
             property bool isTargetMonitor: modelData && modelData.name ? (modelData.name === root.targetMonitorName) : false
-            visible: root.targetMonitorName !== "" && isTargetMonitor
+            visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-circle-search"
-            WlrLayershell.keyboardFocus: isTargetMonitor ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             exclusiveZone: -1
 
             anchors {
@@ -183,12 +207,14 @@ Scope {
 
             Shortcut {
                 sequence: "Escape"
+                context: Qt.ApplicationShortcut
                 onActivated: root.quitApp()
             }
 
             Item {
                 anchors.fill: parent
                 focus: isTargetMonitor
+                enabled: !root.isClosing
 
                 Component.onCompleted: { if (isTargetMonitor) forceActiveFocus() }
                 onFocusChanged: { if (isTargetMonitor && !focus) forceActiveFocus() }
@@ -217,28 +243,28 @@ Scope {
 
                     Behavior on scale {
                         NumberAnimation {
-                            duration: root.animEnabled ? animStyle.animDuration : 0
-                            easing.type: animStyle.fadeEasing
+                            duration: root.animEnabled ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: animStyle.fadeDuration
-                            easing.type: animStyle.fadeEasing
+                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
                         }
                     }
 
                     Rectangle {
                         id: dimOverlay
                         anchors.fill: parent
-                        color: Qt.rgba(0.02, 0.02, 0.04, 0.56)
+                        color: Qt.alpha(root.themeBackground, 0.56)
                         opacity: 0.0
 
                         Component.onCompleted: opacity = 1.0
                         Behavior on opacity {
                             NumberAnimation {
-                                duration: animStyle.fadeDuration
-                                easing.type: animStyle.fadeEasing
+                                duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
                             }
                         }
                     }
@@ -247,62 +273,145 @@ Scope {
                         id: flashOverlay
                         anchors.fill: parent
                         color: root.themePrimary
-                        opacity: 0.18
+                        opacity: 0.16
 
                         Component.onCompleted: opacity = 0.0
                         Behavior on opacity {
                             NumberAnimation {
-                                duration: 380
-                                easing.type: Easing.OutCubic
+                                duration: 360
+                                easing.type: animStyle.smoothEasing
                             }
                         }
                     }
 
-                    Rectangle {
+                    Item {
                         id: statusPill
                         anchors.top: parent.top
                         anchors.topMargin: 42
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: pillContent.implicitWidth + 36
                         height: 46
-                        radius: Math.max(14, root.themeRounding)
 
-                        color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                        border.color: root.isProcessing ? root.themePrimary : Qt.alpha(root.themePrimary, 0.45)
-                        border.width: root.themeBorderSize
-                        antialiasing: true
+                        property bool shown: false
+                        property bool settled: false
+                        layer.enabled: root.animEnabled && !settled && !root.isClosing
+                        layer.smooth: true
 
-                        scale: 0.90
-                        opacity: 0.0
+                        scale: shown ? 1.0 : 0.92
+                        opacity: shown ? 1.0 : 0.0
+
+                        transform: Translate {
+                            y: statusPill.shown ? 0 : -10
+                            Behavior on y {
+                                NumberAnimation {
+                                    duration: root.animEnabled ? animStyle.enterDuration : 0
+                                    easing.type: animStyle.expoEasing
+                                }
+                            }
+                        }
+
+                        Timer {
+                            id: pillSettleTimer
+                            interval: animStyle.enterDuration + 40
+                            repeat: false
+                            onTriggered: statusPill.settled = true
+                        }
 
                         Component.onCompleted: {
-                            scale = 1.0
-                            opacity = 1.0
+                            shown = true
+                            pillSettleTimer.start()
                         }
 
                         Behavior on scale {
                             NumberAnimation {
-                                duration: root.animEnabled ? animStyle.animDuration : 0
-                                easing.type: animStyle.bounceEasing
-                                easing.overshoot: animStyle.overshoot
+                                duration: root.animEnabled ? animStyle.enterDuration : 0
+                                easing.type: animStyle.expoEasing
                             }
                         }
                         Behavior on opacity {
                             NumberAnimation {
-                                duration: animStyle.fadeDuration
-                                easing.type: animStyle.fadeEasing
-                            }
-                        }
-                        Behavior on border.color {
-                            ColorAnimation {
-                                duration: animStyle.fadeDuration
-                                easing.type: animStyle.fadeEasing
+                                duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
                             }
                         }
                         Behavior on width {
                             NumberAnimation {
-                                duration: animStyle.fadeDuration
-                                easing.type: animStyle.fadeEasing
+                                duration: root.animEnabled ? animStyle.morphDuration : 0
+                                easing.type: animStyle.expoEasing
+                            }
+                        }
+
+                        Item {
+                            id: pillBlurBackdrop
+                            anchors.fill: parent
+                            layer.enabled: true
+                            layer.smooth: true
+                            layer.effect: MultiEffect {
+                                maskEnabled: true
+                                maskSource: pillBlurMask
+                            }
+
+                            Item {
+                                x: -statusPill.x
+                                y: -statusPill.y
+                                width: bg.width
+                                height: bg.height
+
+                                Image {
+                                    anchors.fill: parent
+                                    source: bg.source
+                                    cache: false
+                                    smooth: true
+                                    layer.enabled: true
+                                    layer.effect: MultiEffect {
+                                        blurEnabled: true
+                                        blurMax: 48
+                                        blur: 1.0
+                                        saturation: 0.15
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    color: Qt.alpha(root.themeBackground, 0.35)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            id: pillBlurMask
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: "#FFFFFF"
+                            visible: false
+                            layer.enabled: true
+                            layer.smooth: true
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                            border.color: root.isProcessing ? root.themePrimary : Qt.alpha(root.themePrimary, 0.45)
+                            border.width: root.themeBorderSize
+                            antialiasing: true
+                            clip: true
+
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: parent.radius
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.glassLuminousTop }
+                                    GradientStop { position: 0.5; color: "transparent" }
+                                    GradientStop { position: 1.0; color: root.glassCausticBottom }
+                                }
                             }
                         }
 
@@ -314,11 +423,12 @@ Scope {
                             Rectangle {
                                 width: 28
                                 height: 28
-                                radius: 8
+                                radius: 14
                                 color: Qt.alpha(root.themePrimary, 0.18)
                                 border.width: 1
-                                border.color: Qt.alpha(root.themePrimary, 0.35)
+                                border.color: Qt.alpha(root.themePrimary, 0.42)
                                 Layout.alignment: Qt.AlignVCenter
+                                antialiasing: true
 
                                 Text {
                                     anchors.centerIn: parent
@@ -328,7 +438,7 @@ Scope {
                                     font.pixelSize: 15
 
                                     RotationAnimator on rotation {
-                                        running: root.isProcessing
+                                        running: root.isProcessing && !root.isClosing
                                         from: 0
                                         to: 360
                                         duration: 900
@@ -343,8 +453,6 @@ Scope {
                                 font.family: root.fontFamily
                                 font.pixelSize: 13
                                 font.weight: Font.Bold
-                                style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.65)
                                 Layout.alignment: Qt.AlignVCenter
                             }
 
@@ -352,11 +460,12 @@ Scope {
                                 visible: !root.isProcessing
                                 width: escText.implicitWidth + 14
                                 height: 24
-                                radius: 7
-                                color: Qt.rgba(0.02, 0.02, 0.03, 0.55)
-                                border.color: Qt.alpha(root.themePrimary, 0.3)
+                                radius: 12
+                                color: root.themeSurface
+                                border.color: Qt.alpha(root.themePrimary, 0.35)
                                 border.width: 1
                                 Layout.alignment: Qt.AlignVCenter
+                                antialiasing: true
 
                                 Text {
                                     id: escText
@@ -457,6 +566,16 @@ Scope {
                             width: bg.width
                             height: bg.height
                         }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.14) }
+                                GradientStop { position: 0.25; color: "transparent" }
+                                GradientStop { position: 0.75; color: "transparent" }
+                                GradientStop { position: 1.0; color: Qt.alpha(root.themePrimary, 0.12) }
+                            }
+                        }
                     }
 
                     Item {
@@ -469,7 +588,7 @@ Scope {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: -3
-                            radius: 4
+                            radius: 5
                             color: "transparent"
                             border.color: Qt.alpha(root.themePrimary, 0.35)
                             border.width: 4
@@ -522,9 +641,9 @@ Scope {
                             width: 12
                             height: 12
                             radius: 6
-                            color: root.themeBackground
-                            border.color: root.themePrimary
-                            border.width: 2.5
+                            color: root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.90)
+                            border.color: Qt.lighter(root.themePrimary, 1.15)
+                            border.width: 2
                             antialiasing: true
                         }
 
@@ -533,7 +652,8 @@ Scope {
                         SelectionHandle { x: -6; anchors.bottom: parent.bottom; anchors.bottomMargin: -6 }
                         SelectionHandle { anchors.right: parent.right; anchors.rightMargin: -6; anchors.bottom: parent.bottom; anchors.bottomMargin: -6 }
 
-                        Rectangle {
+                        Item {
+                            id: dimPill
                             anchors.top: (parent.y + parent.height + 42 < bg.height) ? parent.bottom : undefined
                             anchors.bottom: (parent.y + parent.height + 42 >= bg.height) ? parent.top : undefined
                             anchors.topMargin: 10
@@ -542,14 +662,72 @@ Scope {
 
                             width: dimContent.implicitWidth + 22
                             height: 28
-                            radius: 9
-
-                            color: Qt.alpha(root.themeBackground, 0.82)
-                            border.color: Qt.alpha(root.themePrimary, 0.65)
-                            border.width: 1.5
-                            antialiasing: true
-
                             visible: !root.isProcessing && parent.width > 32 && parent.height > 24
+
+                            Item {
+                                anchors.fill: parent
+                                layer.enabled: true
+                                layer.smooth: true
+                                layer.effect: MultiEffect {
+                                    maskEnabled: true
+                                    maskSource: dimPillMask
+                                }
+
+                                Item {
+                                    x: -(selectionBox.x + dimPill.x)
+                                    y: -(selectionBox.y + dimPill.y)
+                                    width: bg.width
+                                    height: bg.height
+
+                                    Image {
+                                        anchors.fill: parent
+                                        source: bg.source
+                                        cache: false
+                                        smooth: true
+                                        layer.enabled: true
+                                        layer.effect: MultiEffect {
+                                            blurEnabled: true
+                                            blurMax: 48
+                                            blur: 1.0
+                                            saturation: 0.15
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        color: Qt.alpha(root.themeBackground, 0.35)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                id: dimPillMask
+                                anchors.fill: parent
+                                radius: height / 2
+                                color: "#FFFFFF"
+                                visible: false
+                                layer.enabled: true
+                                layer.smooth: true
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: height / 2
+                                color: Qt.alpha(root.themeBackground, 0.38)
+                                border.color: Qt.alpha(root.themePrimary, 0.55)
+                                border.width: 1
+                                antialiasing: true
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: parent.radius
+                                    gradient: Gradient {
+                                        GradientStop { position: 0.0; color: root.glassLuminousTop }
+                                        GradientStop { position: 0.5; color: "transparent" }
+                                        GradientStop { position: 1.0; color: root.glassCausticBottom }
+                                    }
+                                }
+                            }
 
                             RowLayout {
                                 id: dimContent
@@ -569,8 +747,6 @@ Scope {
                                     font.family: root.fontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
-                                    style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
                                 }
                             }
                         }

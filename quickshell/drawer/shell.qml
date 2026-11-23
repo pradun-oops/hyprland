@@ -10,9 +10,61 @@ import QtQuick.Window
 Scope {
     id: root
 
+    property bool isPrimaryInstance: false
+
+    Process {
+        id: singleInstanceLock
+        stdinEnabled: true
+        command: ["bash", "-c", "exec flock -n \"${XDG_RUNTIME_DIR:-/tmp}/qs-drawer.lock\" bash -c 'echo OK; read -r'"]
+        running: true
+        stdout: SplitParser {
+            onRead: data => {
+                if (data.trim() === "OK") {
+                    root.isPrimaryInstance = true
+                }
+            }
+        }
+        onExited: (exitCode, exitStatus) => {
+            if (!root.isPrimaryInstance) {
+                Qt.quit()
+            }
+        }
+    }
+
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
     property string lockedMonitor: ""
+
+    property bool animEnabled: true
+    property int animDuration: 220
+    property bool isClosing: false
+
+    QtObject {
+        id: animStyle
+        property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
+        property int enterDuration: Math.round(base * 1.35)
+        property int animDuration: base
+        property int morphDuration: Math.round(base * 1.25)
+        property int fadeDuration: Math.round(base * 0.85)
+        property int microDuration: Math.round(base * 0.65)
+        property int scaleDuration: Math.round(base * 1.1)
+        property var smoothEasing: Easing.OutQuint
+        property var expoEasing: Easing.OutExpo
+    }
+
+    function quitApp() {
+        if (root.isClosing) return
+        root.isClosing = true
+        singleInstanceLock.write("exit\n")
+        singleInstanceLock.running = false
+        Qt.quit()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        onActivated: root.quitApp()
+    }
 
     function updateTargetMonitor() {
         if (root.lockedMonitor !== "") return
@@ -40,24 +92,15 @@ Scope {
     property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
-    property bool animEnabled: true
-    property int animDuration: 240
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.56)
-    property color themeSurfaceHover: Qt.rgba(0.10, 0.10, 0.14, 0.74)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
     property color themeBorder: "#ffb3af"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
     property color themePrimary: "#ffb3af"
-    property color themeOnPrimary: "#141416"
-
-    QtObject {
-        id: style
-        property int animDuration: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
-        property int fadeDuration: 190
-        property var smoothEasing: Easing.OutCubic
-    }
+    property color themeOnPrimary: "#0d0e11"
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -164,12 +207,9 @@ Scope {
                 let content = text()
                 let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
                 if (match && match[1]) {
-                    root.themeBorder = "#" + match[1]
-                    root.themePrimary = "#" + match[1]
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
+                    let hex = "#" + match[1]
+                    root.themeBorder = hex
+                    root.themePrimary = hex
                 }
             } catch (e) {}
         }
@@ -239,6 +279,7 @@ Scope {
 
     Process {
         id: cacheBuilder
+        running: false
         command: ["python3", "-c", `
 import os, glob, json, re
 
@@ -336,13 +377,18 @@ with open(os.path.expanduser("~/.config/quickshell/json/app_cache.json"), "w", e
             root.filterApps()
             appCacheFile.reload()
         }
-        cacheBuilder.running = true
+    }
+
+    onIsPrimaryInstanceChanged: {
+        if (root.isPrimaryInstance && !root.isClosing) {
+            cacheBuilder.running = true
+        }
     }
 
     ListModel { id: drawerModel }
     ListModel { id: pinnedModel }
 
-    Timer { id: closeTimer; interval: 80; onTriggered: Qt.quit() }
+    Timer { id: closeTimer; interval: 60; onTriggered: root.quitApp() }
     Process { id: launchProcess }
 
     function escapeShell(arg) {
@@ -350,7 +396,7 @@ with open(os.path.expanduser("~/.config/quickshell/json/app_cache.json"), "w", e
     }
 
     function executeItem(filePath) {
-        if (!filePath) return
+        if (!filePath || root.isClosing) return
         let desktopBase = filePath.split("/").pop()
         let cmd = "(gtk-launch " + escapeShell(desktopBase) + " 2>/dev/null || gio launch " + escapeShell(filePath) + " 2>/dev/null || xdg-open " + escapeShell(filePath) + ") >/dev/null 2>&1 & disown"
         launchProcess.running = false
@@ -367,8 +413,11 @@ with open(os.path.expanduser("~/.config/quickshell/json/app_cache.json"), "w", e
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: root.lockedMonitor !== "" && modelData.name === root.lockedMonitor
-            visible: isTargetMonitor
+            property bool isTargetMonitor: modelData && root.lockedMonitor !== "" && modelData.name === root.lockedMonitor
+            visible: modelData !== null && root.isPrimaryInstance && isTargetMonitor && !root.isClosing
+
+            property int cardWidth: screen ? Math.min(980, screen.width - 80) : 980
+            property int cardHeight: screen ? Math.min(740, screen.height - 80) : 740
 
             onVisibleChanged: {
                 if (visible && isTargetMonitor) {
@@ -377,523 +426,628 @@ with open(os.path.expanduser("~/.config/quickshell/json/app_cache.json"), "w", e
                 }
             }
 
-            WlrLayershell.keyboardFocus: isTargetMonitor ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            onIsTargetMonitorChanged: {
+                if (isTargetMonitor) {
+                    searchInput.forceActiveFocus()
+                }
+            }
+
+            Shortcut {
+                sequence: "Escape"
+                context: Qt.ApplicationShortcut
+                onActivated: root.quitApp()
+            }
+
+            WlrLayershell.keyboardFocus: (root.isPrimaryInstance && isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "qs-drawer"
             WlrLayershell.layer: WlrLayer.Overlay
             exclusiveZone: -1
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
 
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
             Item {
-                id: rootWindowItem
+                id: mainContainer
                 anchors.fill: parent
-                focus: window.isTargetMonitor
+                focus: root.isPrimaryInstance && window.isTargetMonitor
+                enabled: !root.isClosing
 
-                Shortcut {
-                    sequence: "Escape"
-                    context: Qt.ApplicationShortcut
-                    onActivated: Qt.quit()
+                property bool shown: false
+                property bool settled: false
+                property bool panelVisible: root.isPrimaryInstance && shown && !root.isClosing
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
+
+                Component.onCompleted: {
+                    if (window.visible) {
+                        shown = true
+                        settleTimer.start()
+                        searchInput.forceActiveFocus()
+                    }
+                }
+
+                Connections {
+                    target: root
+                    function onIsPrimaryInstanceChanged() {
+                        if (root.isPrimaryInstance && window.isTargetMonitor) {
+                            mainContainer.shown = true
+                            mainContainer.settled = false
+                            settleTimer.start()
+                            searchInput.forceActiveFocus()
+                        }
+                    }
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 60
+                    repeat: false
+                    onTriggered: mainContainer.settled = true
                 }
 
                 Keys.onEscapePressed: (event) => {
+                    if (root.isClosing) return
                     event.accepted = true
-                    Qt.quit()
+                    root.quitApp()
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: Qt.quit()
+                scale: panelVisible ? 1.0 : 0.94
+                opacity: panelVisible ? 1.0 : 0.0
+
+                transform: Translate {
+                    y: mainContainer.panelVisible ? 0 : 12
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && mainContainer.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
+                        }
+                    }
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && mainContainer.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && mainContainer.panelVisible) ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
+                    }
                 }
 
                 Rectangle {
-                    id: mainContainer
-                    width: Math.min(980, parent.width - 80)
-                    height: Math.min(740, parent.height - 80)
-                    anchors.centerIn: parent
-
+                    anchors.fill: parent
                     radius: root.themeRounding
                     border.width: root.themeBorderSize
-                    border.color: Qt.alpha(root.themePrimary, 0.42)
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
                     color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                     antialiasing: true
                     clip: true
 
-                    property bool shown: false
-                    Component.onCompleted: {
-                        if (window.visible) {
-                            shown = true
-                            searchInput.forceActiveFocus()
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
                         }
                     }
 
-                    scale: shown ? 1.0 : 0.93
-                    opacity: shown ? 1.0 : 0.0
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
+                }
 
-                    Behavior on scale {
-                        NumberAnimation {
-                            duration: root.animEnabled ? style.animDuration : 0
-                            easing.type: style.smoothEasing
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 24
+                    spacing: 16
+
+                    Rectangle {
+                        id: searchBarContainer
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 54
+                        radius: Math.max(10, root.themeRounding - 6)
+                        color: root.themeSurface
+                        border.width: searchInput.activeFocus ? 1.5 : 1
+                        border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.65) : Qt.rgba(255, 255, 255, 0.12)
+                        antialiasing: true
+
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            spacing: 12
+
+                            Rectangle {
+                                width: 34
+                                height: 34
+                                radius: 10
+                                color: Qt.alpha(root.themePrimary, 0.16)
+                                border.width: 1
+                                border.color: Qt.alpha(root.themePrimary, 0.35)
+                                antialiasing: true
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰍉"
+                                    font.family: root.iconFontFamily
+                                    font.pixelSize: 16
+                                    color: root.themePrimary
+                                }
+                            }
+
+                            TextField {
+                                id: searchInput
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                placeholderText: "Search applications..."
+                                placeholderTextColor: Qt.rgba(255, 255, 255, 0.42)
+                                color: root.themeText
+                                font.family: root.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                selectionColor: Qt.alpha(root.themePrimary, 0.35)
+                                selectedTextColor: root.themeText
+                                verticalAlignment: TextInput.AlignVCenter
+                                background: Item {}
+                                focus: true
+
+                                onTextChanged: {
+                                    root.searchQuery = text
+                                    root.filterApps()
+                                }
+
+                                Keys.onEscapePressed: (event) => {
+                                    if (root.isClosing) return
+                                    event.accepted = true
+                                    root.quitApp()
+                                }
+
+                                Keys.onPressed: (event) => {
+                                    if (root.isClosing) return
+                                    if (event.key === Qt.Key_Escape) {
+                                        root.quitApp()
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        if (root.selectedIndex >= 0 && root.selectedIndex < drawerModel.count) {
+                                            root.executeItem(drawerModel.get(root.selectedIndex).filePath)
+                                        }
+                                        event.accepted = true
+                                    } else if (drawerModel.count > 0) {
+                                        let cols = Math.max(1, Math.floor(appGrid.width / appGrid.cellWidth))
+                                        if (event.key === Qt.Key_Right) {
+                                            root.selectedIndex = Math.min(drawerModel.count - 1, root.selectedIndex + 1)
+                                            appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Left) {
+                                            root.selectedIndex = Math.max(0, root.selectedIndex - 1)
+                                            appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Down) {
+                                            root.selectedIndex = Math.min(drawerModel.count - 1, root.selectedIndex + cols)
+                                            appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Up) {
+                                            root.selectedIndex = Math.max(0, root.selectedIndex - cols)
+                                            appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 28
+                                height: 28
+                                radius: 8
+                                color: clearMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.16) : Qt.rgba(0, 0, 0, 0.45)
+                                border.width: 1
+                                border.color: Qt.rgba(255, 255, 255, 0.12)
+                                antialiasing: true
+                                visible: searchInput.text !== ""
+                                scale: clearMouse.pressed ? 0.92 : (clearMouse.containsMouse ? 1.06 : 1.0)
+
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+
+                                Text {
+                                    text: "󰅖"
+                                    font.family: root.iconFontFamily
+                                    color: root.themeTextMuted
+                                    anchors.centerIn: parent
+                                    font.pixelSize: 13
+                                }
+
+                                MouseArea {
+                                    id: clearMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        searchInput.text = ""
+                                        searchInput.forceActiveFocus()
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: drawerModel.count > 0
+                                Layout.preferredWidth: countBadgeText.implicitWidth + 16
+                                Layout.preferredHeight: 28
+                                radius: 8
+                                color: Qt.alpha(root.themePrimary, 0.18)
+                                border.width: 1
+                                border.color: Qt.alpha(root.themePrimary, 0.38)
+                                antialiasing: true
+
+                                Text {
+                                    id: countBadgeText
+                                    anchors.centerIn: parent
+                                    text: drawerModel.count + " apps"
+                                    color: root.themePrimary
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                radius: closeDrawerMouse.containsMouse ? 11 : 9
+                                color: closeDrawerMouse.containsMouse
+                                       ? Qt.alpha(root.themePrimary, 0.25)
+                                       : Qt.rgba(0, 0, 0, 0.45)
+                                border.width: 1
+                                border.color: closeDrawerMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                                antialiasing: true
+                                scale: closeDrawerMouse.pressed ? 0.92 : (closeDrawerMouse.containsMouse ? 1.05 : 1.0)
+
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                                Behavior on radius {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                                Behavior on border.color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅖"
+                                    font.family: root.iconFontFamily
+                                    color: closeDrawerMouse.containsMouse ? root.themePrimary : root.themeTextMuted
+                                    font.pixelSize: 14
+                                }
+
+                                MouseArea {
+                                    id: closeDrawerMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.quitApp()
+                                }
+                            }
                         }
                     }
 
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: root.animEnabled ? style.fadeDuration : 0
-                            easing.type: style.smoothEasing
-                        }
-                    }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: drawerModel.count === 0 && (root.searchQuery !== "" || pinnedModel.count === 0)
 
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: (mouse) => {
-                            mouse.accepted = true
-                            searchInput.forceActiveFocus()
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 12
+
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                width: 60
+                                height: 60
+                                radius: 18
+                                color: root.themeSurface
+                                border.width: 1
+                                border.color: Qt.alpha(root.themePrimary, 0.35)
+                                antialiasing: true
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰀻"
+                                    font.family: root.iconFontFamily
+                                    font.pixelSize: 26
+                                    color: root.themePrimary
+                                    opacity: 0.75
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 4
+                                Layout.alignment: Qt.AlignHCenter
+
+                                Text {
+                                    text: "No Applications Found"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 15
+                                    font.weight: Font.Bold
+                                    color: root.themeText
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+
+                                Text {
+                                    text: "Try a different application name"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 11
+                                    color: root.themeTextMuted
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.70)
+                                    Layout.alignment: Qt.AlignHCenter
+                                }
+                            }
                         }
                     }
 
                     ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 24
-                        spacing: 16
+                        id: appsViewContainer
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: drawerModel.count > 0 || (root.searchQuery === "" && pinnedModel.count > 0)
+                        spacing: 14
 
                         Rectangle {
-                            id: searchBarContainer
+                            id: pinnedSectionCard
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 54
-                            radius: Math.max(12, root.themeRounding - 6)
-                            color: Qt.rgba(0.02, 0.02, 0.03, 0.58)
-                            border.width: searchInput.activeFocus ? 1.5 : 1
-                            border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.70) : Qt.rgba(1, 1, 1, 0.14)
+                            visible: root.searchQuery === "" && pinnedModel.count > 0
+                            implicitHeight: pinnedColumn.implicitHeight + 24
+                            radius: Math.max(10, root.themeRounding - 6)
+                            color: root.themeSurface
+                            border.width: 1
+                            border.color: Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
 
-                            Behavior on border.color {
-                                ColorAnimation {
-                                    duration: style.fadeDuration
-                                    easing.type: style.smoothEasing
-                                }
-                            }
-
-                            RowLayout {
+                            ColumnLayout {
+                                id: pinnedColumn
                                 anchors.fill: parent
-                                anchors.leftMargin: 14
-                                anchors.rightMargin: 14
-                                spacing: 12
+                                anchors.margins: 12
+                                spacing: 8
 
-                                Rectangle {
-                                    width: 34
-                                    height: 34
-                                    radius: 9
-                                    color: Qt.alpha(root.themePrimary, 0.16)
-                                    border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, 0.35)
-                                    Layout.alignment: Qt.AlignVCenter
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰍉"
-                                        font.family: root.iconFontFamily
-                                        font.pixelSize: 16
-                                        color: root.themePrimary
-                                    }
-                                }
-
-                                TextField {
-                                    id: searchInput
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    placeholderText: "Search applications..."
-                                    placeholderTextColor: Qt.rgba(1.0, 1.0, 1.0, 0.38)
-                                    color: root.themeText
-                                    font.family: root.fontFamily
-                                    font.pixelSize: 14
-                                    font.weight: Font.DemiBold
-                                    selectionColor: Qt.alpha(root.themePrimary, 0.35)
-                                    selectedTextColor: root.themeText
-                                    background: Item {}
-                                    focus: true
-
-                                    onTextChanged: {
-                                        root.searchQuery = text
-                                        root.filterApps()
-                                    }
-
-                                    Keys.onEscapePressed: (event) => {
-                                        event.accepted = true
-                                        Qt.quit()
-                                    }
-
-                                    Keys.onPressed: (event) => {
-                                        if (event.key === Qt.Key_Escape) {
-                                            Qt.quit()
-                                            event.accepted = true
-                                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                            if (root.selectedIndex >= 0 && root.selectedIndex < drawerModel.count) {
-                                                root.executeItem(drawerModel.get(root.selectedIndex).filePath)
-                                            }
-                                            event.accepted = true
-                                        } else if (drawerModel.count > 0) {
-                                            let cols = Math.max(1, Math.floor(appGrid.width / appGrid.cellWidth))
-                                            if (event.key === Qt.Key_Right) {
-                                                root.selectedIndex = Math.min(drawerModel.count - 1, root.selectedIndex + 1)
-                                                appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-                                                event.accepted = true
-                                            } else if (event.key === Qt.Key_Left) {
-                                                root.selectedIndex = Math.max(0, root.selectedIndex - 1)
-                                                appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-                                                event.accepted = true
-                                            } else if (event.key === Qt.Key_Down) {
-                                                root.selectedIndex = Math.min(drawerModel.count - 1, root.selectedIndex + cols)
-                                                appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-                                                event.accepted = true
-                                            } else if (event.key === Qt.Key_Up) {
-                                                root.selectedIndex = Math.max(0, root.selectedIndex - cols)
-                                                appGrid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-                                                event.accepted = true
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    width: 28
-                                    height: 28
-                                    radius: 8
-                                    color: clearMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
-                                    border.width: 1
-                                    border.color: Qt.rgba(1, 1, 1, 0.12)
-                                    antialiasing: true
-                                    visible: searchInput.text !== ""
-                                    scale: clearMouse.pressed ? 0.92 : (clearMouse.containsMouse ? 1.06 : 1.0)
-
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: root.animEnabled ? style.animDuration : 0
-                                            easing.type: style.smoothEasing
-                                        }
-                                    }
-
-                                    Behavior on color {
-                                        ColorAnimation {
-                                            duration: style.fadeDuration
-                                            easing.type: style.smoothEasing
-                                        }
-                                    }
+                                    Layout.leftMargin: 4
+                                    Layout.rightMargin: 4
+                                    spacing: 8
 
                                     Text {
-                                        text: "󰅖"
+                                        text: "󰐃"
+                                        color: root.themePrimary
                                         font.family: root.iconFontFamily
-                                        color: root.themeTextMuted
-                                        anchors.centerIn: parent
                                         font.pixelSize: 13
                                     }
 
-                                    MouseArea {
-                                        id: clearMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            searchInput.text = ""
-                                            searchInput.forceActiveFocus()
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible: drawerModel.count > 0
-                                    Layout.preferredWidth: countBadgeText.implicitWidth + 16
-                                    Layout.preferredHeight: 28
-                                    radius: 8
-                                    color: Qt.alpha(root.themePrimary, 0.15)
-                                    border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, 0.35)
-                                    antialiasing: true
-
                                     Text {
-                                        id: countBadgeText
-                                        anchors.centerIn: parent
-                                        text: drawerModel.count + " apps"
+                                        text: "PINNED"
                                         color: root.themePrimary
                                         font.family: root.fontFamily
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
-                                    }
-                                }
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            visible: drawerModel.count === 0 && (root.searchQuery !== "" || pinnedModel.count === 0)
-
-                            ColumnLayout {
-                                anchors.centerIn: parent
-                                spacing: 12
-
-                                Rectangle {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    width: 60
-                                    height: 60
-                                    radius: 18
-                                    color: Qt.rgba(0.02, 0.02, 0.03, 0.55)
-                                    border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, 0.28)
-                                    antialiasing: true
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰀻"
-                                        font.family: root.iconFontFamily
-                                        font.pixelSize: 26
-                                        color: root.themePrimary
-                                        opacity: 0.75
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    spacing: 4
-                                    Layout.alignment: Qt.AlignHCenter
-
-                                    Text {
-                                        text: "No Applications Found"
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 15
-                                        font.weight: Font.Bold
-                                        color: root.themeText
+                                        font.letterSpacing: 1.0
                                         style: Text.Raised
                                         styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                        Layout.alignment: Qt.AlignHCenter
                                     }
 
-                                    Text {
-                                        text: "Try a different application name"
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 11
-                                        color: root.themeTextMuted
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
-                                        Layout.alignment: Qt.AlignHCenter
-                                    }
-                                }
-                            }
-                        }
-
-                        ColumnLayout {
-                            id: appsViewContainer
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            visible: drawerModel.count > 0 || (root.searchQuery === "" && pinnedModel.count > 0)
-                            spacing: 14
-
-                            Rectangle {
-                                id: pinnedSectionCard
-                                Layout.fillWidth: true
-                                visible: root.searchQuery === "" && pinnedModel.count > 0
-                                implicitHeight: pinnedColumn.implicitHeight + 24
-                                radius: Math.max(12, root.themeRounding - 6)
-                                color: Qt.rgba(0.02, 0.02, 0.03, 0.50)
-                                border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.12)
-                                antialiasing: true
-
-                                ColumnLayout {
-                                    id: pinnedColumn
-                                    anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 8
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Layout.leftMargin: 4
-                                        Layout.rightMargin: 4
-                                        spacing: 8
+                                    Rectangle {
+                                        width: pinnedCountText.implicitWidth + 12
+                                        height: 18
+                                        radius: 6
+                                        color: Qt.alpha(root.themePrimary, 0.18)
+                                        border.width: 1
+                                        border.color: Qt.alpha(root.themePrimary, 0.4)
+                                        antialiasing: true
 
                                         Text {
-                                            text: "󰐃"
+                                            id: pinnedCountText
+                                            anchors.centerIn: parent
+                                            text: pinnedModel.count.toString()
                                             color: root.themePrimary
-                                            font.family: root.iconFontFamily
-                                            font.pixelSize: 13
-                                        }
-
-                                        Text {
-                                            text: "PINNED"
-                                            color: root.themePrimary
-                                            font.family: root.fontFamily
-                                            font.pixelSize: 11
-                                            font.weight: Font.Bold
-                                            font.letterSpacing: 1.0
-                                            style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.7)
-                                        }
-
-                                        Rectangle {
-                                            width: pinnedCountText.implicitWidth + 12
-                                            height: 18
-                                            radius: 6
-                                            color: Qt.alpha(root.themePrimary, 0.18)
-                                            border.width: 1
-                                            border.color: Qt.alpha(root.themePrimary, 0.4)
-                                            antialiasing: true
-
-                                            Text {
-                                                id: pinnedCountText
-                                                anchors.centerIn: parent
-                                                text: pinnedModel.count.toString()
-                                                color: root.themePrimary
-                                                font.family: root.fontFamily
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                            }
-                                        }
-
-                                        Item { Layout.fillWidth: true }
-
-                                        Text {
-                                            text: "Right-click to unpin"
-                                            color: root.themeTextMuted
                                             font.family: root.fontFamily
                                             font.pixelSize: 10
-                                            font.weight: Font.Medium
-                                            style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                            font.weight: Font.Bold
                                         }
                                     }
 
-                                    Flickable {
-                                        id: pinnedFlickable
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 118
-                                        contentWidth: pinnedRow.implicitWidth
-                                        leftMargin: 4
-                                        rightMargin: 4
-                                        clip: true
-                                        boundsBehavior: Flickable.StopAtBounds
+                                    Item { Layout.fillWidth: true }
 
-                                        WheelHandler {
-                                            target: pinnedFlickable
-                                            orientation: Qt.Horizontal
-                                            rotationScale: 50
-                                        }
+                                    Text {
+                                        text: "Right-click to unpin"
+                                        color: root.themeTextMuted
+                                        font.family: root.fontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                        style: Text.Raised
+                                        styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                    }
+                                }
 
-                                        Row {
-                                            id: pinnedRow
-                                            spacing: 6
+                                Flickable {
+                                    id: pinnedFlickable
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 118
+                                    contentWidth: pinnedRow.implicitWidth
+                                    leftMargin: 4
+                                    rightMargin: 4
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
 
-                                            Repeater {
-                                                model: pinnedModel
+                                    WheelHandler {
+                                        target: pinnedFlickable
+                                        orientation: Qt.Horizontal
+                                        rotationScale: 50
+                                    }
 
-                                                delegate: Item {
-                                                    width: 108
-                                                    height: 116
+                                    Row {
+                                        id: pinnedRow
+                                        spacing: 6
 
-                                                    Rectangle {
-                                                        anchors.centerIn: parent
-                                                        width: 100
-                                                        height: 108
-                                                        radius: 14
-                                                        color: pMouseArea.containsMouse
-                                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.20, 0.65)
-                                                               : "transparent"
-                                                        border.width: 1
-                                                        border.color: pMouseArea.containsMouse ? Qt.alpha(root.themePrimary, 0.60) : "transparent"
-                                                        antialiasing: true
-                                                        scale: pMouseArea.pressed ? 0.94 : (pMouseArea.containsMouse ? 1.04 : 1.0)
+                                        Repeater {
+                                            model: pinnedModel
 
-                                                        Behavior on scale {
-                                                            NumberAnimation {
-                                                                duration: root.animEnabled ? style.animDuration : 0
-                                                                easing.type: style.smoothEasing
+                                            delegate: Item {
+                                                width: 108
+                                                height: 116
+
+                                                Rectangle {
+                                                    anchors.centerIn: parent
+                                                    width: 100
+                                                    height: 108
+                                                    radius: Math.max(10, root.themeRounding - 8)
+                                                    color: pMouseArea.containsMouse
+                                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.62)
+                                                           : "transparent"
+                                                    border.width: 1
+                                                    border.color: pMouseArea.containsMouse ? Qt.alpha(root.themePrimary, 0.65) : "transparent"
+                                                    antialiasing: true
+                                                    scale: pMouseArea.pressed ? 0.94 : (pMouseArea.containsMouse ? 1.04 : 1.0)
+
+                                                    Behavior on scale {
+                                                        NumberAnimation {
+                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                            easing.type: animStyle.smoothEasing
+                                                        }
+                                                    }
+
+                                                    Behavior on color {
+                                                        ColorAnimation {
+                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                            easing.type: animStyle.smoothEasing
+                                                        }
+                                                    }
+                                                    Behavior on border.color {
+                                                        ColorAnimation {
+                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                            easing.type: animStyle.smoothEasing
+                                                        }
+                                                    }
+
+                                                    ColumnLayout {
+                                                        anchors.fill: parent
+                                                        anchors.margins: 8
+                                                        spacing: 6
+
+                                                        Item {
+                                                            Layout.alignment: Qt.AlignHCenter
+                                                            Layout.preferredWidth: 46
+                                                            Layout.preferredHeight: 46
+
+                                                            ToolButton {
+                                                                anchors.centerIn: parent
+                                                                visible: !model.iconName.startsWith("/")
+                                                                icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
+                                                                icon.width: 44
+                                                                icon.height: 44
+                                                                icon.color: "transparent"
+                                                                background: Item {}
+                                                                hoverEnabled: false
+                                                                down: false
+                                                                padding: 0
+                                                            }
+
+                                                            Image {
+                                                                anchors.centerIn: parent
+                                                                visible: model.iconName.startsWith("/")
+                                                                source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
+                                                                sourceSize: Qt.size(88, 88)
+                                                                width: 44
+                                                                height: 44
+                                                                fillMode: Image.PreserveAspectFit
+                                                                smooth: true
+                                                                antialiasing: true
                                                             }
                                                         }
 
-                                                        Behavior on color {
-                                                            ColorAnimation {
-                                                                duration: style.fadeDuration
-                                                                easing.type: style.smoothEasing
-                                                            }
+                                                        Text {
+                                                            text: model.displayName
+                                                            color: root.themeText
+                                                            font.family: root.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                            horizontalAlignment: Text.AlignHCenter
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            wrapMode: Text.Wrap
+                                                            elide: Text.ElideRight
+                                                            maximumLineCount: 2
+                                                            lineHeight: 1.1
+                                                            Layout.fillWidth: true
+                                                            Layout.fillHeight: true
+                                                            style: Text.Raised
+                                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                         }
-                                                        Behavior on border.color {
-                                                            ColorAnimation {
-                                                                duration: style.fadeDuration
-                                                                easing.type: style.smoothEasing
-                                                            }
-                                                        }
+                                                    }
 
-                                                        ColumnLayout {
-                                                            anchors.fill: parent
-                                                            anchors.margins: 8
-                                                            spacing: 6
-
-                                                            Item {
-                                                                Layout.alignment: Qt.AlignHCenter
-                                                                Layout.preferredWidth: 46
-                                                                Layout.preferredHeight: 46
-
-                                                                ToolButton {
-                                                                    anchors.centerIn: parent
-                                                                    visible: !model.iconName.startsWith("/")
-                                                                    icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
-                                                                    icon.width: 44
-                                                                    icon.height: 44
-                                                                    icon.color: "transparent"
-                                                                    background: Item {}
-                                                                    hoverEnabled: false
-                                                                    down: false
-                                                                    padding: 0
-                                                                }
-
-                                                                Image {
-                                                                    anchors.centerIn: parent
-                                                                    visible: model.iconName.startsWith("/")
-                                                                    source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
-                                                                    sourceSize: Qt.size(88, 88)
-                                                                    width: 44
-                                                                    height: 44
-                                                                    fillMode: Image.PreserveAspectFit
-                                                                    smooth: true
-                                                                    antialiasing: true
-                                                                }
-                                                            }
-
-                                                            Text {
-                                                                text: model.displayName
-                                                                color: root.themeText
-                                                                font.family: root.fontFamily
-                                                                font.pixelSize: 11
-                                                                font.weight: Font.Bold
-                                                                horizontalAlignment: Text.AlignHCenter
-                                                                verticalAlignment: Text.AlignVCenter
-                                                                wrapMode: Text.Wrap
-                                                                elide: Text.ElideRight
-                                                                maximumLineCount: 2
-                                                                lineHeight: 1.1
-                                                                Layout.fillWidth: true
-                                                                Layout.fillHeight: true
-                                                                style: Text.Raised
-                                                                styleColor: Qt.rgba(0, 0, 0, 0.8)
-                                                            }
-                                                        }
-
-                                                        MouseArea {
-                                                            id: pMouseArea
-                                                            anchors.fill: parent
-                                                            hoverEnabled: true
-                                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                            cursorShape: Qt.PointingHandCursor
-                                                            onClicked: (mouse) => {
-                                                                if (mouse.button === Qt.LeftButton) {
-                                                                    root.executeItem(model.filePath)
-                                                                } else if (mouse.button === Qt.RightButton) {
-                                                                    root.togglePin(model.filePath)
-                                                                }
+                                                    MouseArea {
+                                                        id: pMouseArea
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: (mouse) => {
+                                                            if (mouse.button === Qt.LeftButton) {
+                                                                root.executeItem(model.filePath)
+                                                            } else if (mouse.button === Qt.RightButton) {
+                                                                root.togglePin(model.filePath)
                                                             }
                                                         }
                                                     }
@@ -903,213 +1057,213 @@ with open(os.path.expanduser("~/.config/quickshell/json/app_cache.json"), "w", e
                                     }
                                 }
                             }
+                        }
 
-                            RowLayout {
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: root.searchQuery === "" && pinnedModel.count > 0
+                            spacing: 8
+
+                            Text {
+                                text: "ALL APPLICATIONS"
+                                color: root.themeTextMuted
+                                font.family: root.fontFamily
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                font.letterSpacing: 1.0
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                            }
+
+                            Rectangle {
                                 Layout.fillWidth: true
-                                visible: root.searchQuery === "" && pinnedModel.count > 0
-                                spacing: 8
+                                height: 1
+                                color: Qt.rgba(255, 255, 255, 0.12)
+                            }
+                        }
 
-                                Text {
-                                    text: "ALL APPLICATIONS"
-                                    color: root.themeTextMuted
-                                    font.family: root.fontFamily
-                                    font.pixelSize: 11
-                                    font.weight: Font.Bold
-                                    font.letterSpacing: 1.0
-                                    style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                }
+                        GridView {
+                            id: appGrid
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
 
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    height: 1
-                                    color: Qt.rgba(1, 1, 1, 0.10)
+                            model: drawerModel
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            cellWidth: 116
+                            cellHeight: 124
+
+                            leftMargin: Math.max(0, (width - (Math.floor(width / cellWidth) * cellWidth)) / 2)
+
+                            add: Transition {
+                                ParallelAnimation {
+                                    NumberAnimation {
+                                        property: "opacity"
+                                        from: 0
+                                        to: 1
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                    NumberAnimation {
+                                        property: "scale"
+                                        from: 0.94
+                                        to: 1.0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                        easing.type: animStyle.expoEasing
+                                    }
                                 }
                             }
 
-                            GridView {
-                                id: appGrid
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-
-                                model: drawerModel
-                                clip: true
-                                boundsBehavior: Flickable.StopAtBounds
-
-                                cellWidth: 116
-                                cellHeight: 124
-
-                                leftMargin: Math.max(0, (width - (Math.floor(width / cellWidth) * cellWidth)) / 2)
-
-                                add: Transition {
-                                    ParallelAnimation {
-                                        NumberAnimation {
-                                            property: "opacity"
-                                            from: 0
-                                            to: 1
-                                            duration: root.animEnabled ? style.fadeDuration : 0
-                                            easing.type: style.smoothEasing
-                                        }
-                                        NumberAnimation {
-                                            property: "scale"
-                                            from: 0.92
-                                            to: 1.0
-                                            duration: root.animEnabled ? style.animDuration : 0
-                                            easing.type: style.smoothEasing
-                                        }
-                                    }
-                                }
-
-                                remove: Transition {
-                                    ParallelAnimation {
-                                        NumberAnimation {
-                                            property: "opacity"
-                                            to: 0
-                                            duration: root.animEnabled ? style.fadeDuration : 0
-                                            easing.type: style.smoothEasing
-                                        }
-                                        NumberAnimation {
-                                            property: "scale"
-                                            to: 0.92
-                                            duration: root.animEnabled ? style.animDuration : 0
-                                            easing.type: style.smoothEasing
-                                        }
-                                    }
-                                }
-
-                                displaced: Transition {
+                            remove: Transition {
+                                ParallelAnimation {
                                     NumberAnimation {
-                                        properties: "x,y"
-                                        duration: root.animEnabled ? style.animDuration : 0
-                                        easing.type: style.smoothEasing
+                                        property: "opacity"
+                                        to: 0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                    NumberAnimation {
+                                        property: "scale"
+                                        to: 0.94
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
                                     }
                                 }
+                            }
 
-                                ScrollBar.vertical: ScrollBar {
-                                    id: appScroll
-                                    visible: appGrid.visible && appScroll.size < 1.0
-                                    active: appGrid.moving || appGrid.flicking || hovered
-                                    policy: ScrollBar.AsNeeded
-                                    contentItem: Rectangle {
-                                        implicitWidth: 4
-                                        radius: 2
-                                        color: appScroll.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.35)
-                                    }
+                            displaced: Transition {
+                                NumberAnimation {
+                                    properties: "x,y"
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    easing.type: animStyle.expoEasing
                                 }
+                            }
 
-                                delegate: Item {
-                                    id: gridDelegate
-                                    width: appGrid.cellWidth
-                                    height: appGrid.cellHeight
+                            ScrollBar.vertical: ScrollBar {
+                                id: appScroll
+                                visible: appGrid.visible && appScroll.size < 1.0
+                                active: appGrid.moving || appGrid.flicking || hovered
+                                policy: ScrollBar.AsNeeded
+                                contentItem: Rectangle {
+                                    implicitWidth: 4
+                                    radius: 2
+                                    color: appScroll.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.35)
+                                }
+                            }
 
-                                    property bool isHighlighted: appMouseArea.containsMouse || (index === root.selectedIndex)
+                            delegate: Item {
+                                id: gridDelegate
+                                width: appGrid.cellWidth
+                                height: appGrid.cellHeight
 
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 106
-                                        height: 114
-                                        radius: 14
-                                        color: gridDelegate.isHighlighted
-                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.20, 0.65)
-                                               : "transparent"
-                                        border.width: 1
-                                        border.color: gridDelegate.isHighlighted
-                                                      ? Qt.alpha(root.themePrimary, 0.60)
-                                                      : "transparent"
-                                        antialiasing: true
-                                        scale: appMouseArea.pressed ? 0.94 : (gridDelegate.isHighlighted ? 1.04 : 1.0)
+                                property bool isHighlighted: appMouseArea.containsMouse || (index === root.selectedIndex)
 
-                                        Behavior on scale {
-                                            NumberAnimation {
-                                                duration: root.animEnabled ? style.animDuration : 0
-                                                easing.type: style.smoothEasing
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 106
+                                    height: 114
+                                    radius: Math.max(10, root.themeRounding - 8)
+                                    color: gridDelegate.isHighlighted
+                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.62)
+                                           : "transparent"
+                                    border.width: 1
+                                    border.color: gridDelegate.isHighlighted
+                                                  ? Qt.alpha(root.themePrimary, 0.65)
+                                                  : "transparent"
+                                    antialiasing: true
+                                    scale: appMouseArea.pressed ? 0.94 : (gridDelegate.isHighlighted ? 1.04 : 1.0)
+
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.topMargin: 12
+                                        anchors.bottomMargin: 8
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
+                                        spacing: 6
+
+                                        Item {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            Layout.preferredWidth: 52
+                                            Layout.preferredHeight: 52
+
+                                            ToolButton {
+                                                anchors.centerIn: parent
+                                                visible: !model.iconName.startsWith("/")
+                                                icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
+                                                icon.width: 48
+                                                icon.height: 48
+                                                icon.color: "transparent"
+                                                background: Item {}
+                                                hoverEnabled: false
+                                                down: false
+                                                padding: 0
+                                            }
+
+                                            Image {
+                                                anchors.centerIn: parent
+                                                visible: model.iconName.startsWith("/")
+                                                source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
+                                                sourceSize: Qt.size(96, 96)
+                                                width: 48
+                                                height: 48
+                                                fillMode: Image.PreserveAspectFit
+                                                smooth: true
+                                                antialiasing: true
                                             }
                                         }
 
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: style.fadeDuration
-                                                easing.type: style.smoothEasing
-                                            }
+                                        Text {
+                                            text: model.displayName
+                                            color: root.themeText
+                                            font.family: root.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                            wrapMode: Text.Wrap
+                                            elide: Text.ElideRight
+                                            maximumLineCount: 2
+                                            lineHeight: 1.1
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            style: Text.Raised
+                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
                                         }
-                                        Behavior on border.color {
-                                            ColorAnimation {
-                                                duration: style.fadeDuration
-                                                easing.type: style.smoothEasing
-                                            }
-                                        }
+                                    }
 
-                                        ColumnLayout {
-                                            anchors.fill: parent
-                                            anchors.topMargin: 12
-                                            anchors.bottomMargin: 8
-                                            anchors.leftMargin: 6
-                                            anchors.rightMargin: 6
-                                            spacing: 6
-
-                                            Item {
-                                                Layout.alignment: Qt.AlignHCenter
-                                                Layout.preferredWidth: 52
-                                                Layout.preferredHeight: 52
-
-                                                ToolButton {
-                                                    anchors.centerIn: parent
-                                                    visible: !model.iconName.startsWith("/")
-                                                    icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
-                                                    icon.width: 48
-                                                    icon.height: 48
-                                                    icon.color: "transparent"
-                                                    background: Item {}
-                                                    hoverEnabled: false
-                                                    down: false
-                                                    padding: 0
-                                                }
-
-                                                Image {
-                                                    anchors.centerIn: parent
-                                                    visible: model.iconName.startsWith("/")
-                                                    source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
-                                                    sourceSize: Qt.size(96, 96)
-                                                    width: 48
-                                                    height: 48
-                                                    fillMode: Image.PreserveAspectFit
-                                                    smooth: true
-                                                    antialiasing: true
-                                                }
-                                            }
-
-                                            Text {
-                                                text: model.displayName
-                                                color: root.themeText
-                                                font.family: root.fontFamily
-                                                font.pixelSize: 11
-                                                font.weight: Font.Bold
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
-                                                wrapMode: Text.Wrap
-                                                elide: Text.ElideRight
-                                                maximumLineCount: 2
-                                                lineHeight: 1.1
-                                                Layout.fillWidth: true
-                                                Layout.fillHeight: true
-                                                style: Text.Raised
-                                                styleColor: Qt.rgba(0, 0, 0, 0.85)
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: appMouseArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            cursorShape: Qt.PointingHandCursor
-                                            onEntered: root.selectedIndex = index
-                                            onClicked: (mouse) => {
-                                                if (mouse.button === Qt.LeftButton) {
-                                                    root.executeItem(model.filePath)
-                                                } else if (mouse.button === Qt.RightButton) {
-                                                    root.togglePin(model.filePath)
-                                                }
+                                    MouseArea {
+                                        id: appMouseArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        cursorShape: Qt.PointingHandCursor
+                                        onEntered: root.selectedIndex = index
+                                        onClicked: (mouse) => {
+                                            if (mouse.button === Qt.LeftButton) {
+                                                root.executeItem(model.filePath)
+                                            } else if (mouse.button === Qt.RightButton) {
+                                                root.togglePin(model.filePath)
                                             }
                                         }
                                     }

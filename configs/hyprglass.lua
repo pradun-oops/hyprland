@@ -74,6 +74,9 @@ if hl.plugin.hyprglass then
         "qs-wellbeing",
         "qs-daily-planner",
         "qs-rgbcontrol-modal",
+        "qs-power-menu",
+        "qs-depth-clock",
+        "qs-circle-search",
     }
 
     for _, layer in ipairs(liquid_layers) do

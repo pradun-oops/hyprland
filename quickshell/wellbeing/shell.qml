@@ -25,7 +25,7 @@ Scope {
         property int animDuration: base
         property int morphDuration: Math.round(base * 1.25)
         property int barDuration: Math.round(base * 2.0)
-        property int fadeDuration: Math.round(base * 0.8)
+        property int fadeDuration: Math.round(base * 0.85)
         property int microDuration: Math.round(base * 0.65)
         property int scaleDuration: Math.round(base * 1.1)
         property var smoothEasing: Easing.OutQuint
@@ -43,6 +43,7 @@ Scope {
 
     Shortcut {
         sequence: "Escape"
+        context: Qt.ApplicationShortcut
         onActivated: root.quitApp()
     }
 
@@ -74,17 +75,17 @@ Scope {
         }
     }
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.68)
-    property color themeSurfaceHover: Qt.rgba(0.08, 0.08, 0.12, 0.78)
-    property color themeBorder: "#d6bbfb"
-    property color themeText: "#ffffff"
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
+    property color themeBorder: "#ffb3af"
+    property color themeText: "#FFFFFF"
     property color themeTextMuted: "#D4D4D8"
-    property color themePrimary: "#d6bbfb"
+    property color themePrimary: "#ffb3af"
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -93,6 +94,74 @@ Scope {
         let g = col1.g * (1 - ratio) + col2.g * ratio
         let b = col1.b * (1 - ratio) + col2.b * ratio
         return Qt.rgba(r, g, b, alphaVal)
+    }
+
+    function clipRoundedRect(ctx, x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2)
+        ctx.beginPath()
+        ctx.moveTo(x + r, y)
+        ctx.lineTo(x + w - r, y)
+        ctx.arcTo(x + w, y, x + w, y + r, r)
+        ctx.lineTo(x + w, y + h - r)
+        ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
+        ctx.lineTo(x + r, y + h)
+        ctx.arcTo(x, y + h, x, y + h - r, r)
+        ctx.lineTo(x, y + r)
+        ctx.arcTo(x, y, x + r, y, r)
+        ctx.closePath()
+        ctx.clip()
+    }
+
+    FileView {
+        id: colorFile
+        path: Quickshell.env("HOME") + "/.config/hypr/configs/colors.lua"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                let content = text()
+                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
+                if (match && match[1]) {
+                    let hex = "#" + match[1]
+                    root.themeBorder = hex
+                    root.themePrimary = hex
+                }
+            } catch (e) {}
+        }
+    }
+
+    FileView {
+        id: generalConfigFile
+        path: Quickshell.env("HOME") + "/.config/hypr/configs/general.lua"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                let content = text()
+                let rMatch = content.match(/rounding\s*=\s*(\d+)/)
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
+
+                let bMatch = content.match(/border_size\s*=\s*(\d+)/)
+                if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
+            } catch (e) {}
+        }
+    }
+
+    FileView {
+        id: animConfigFile
+        path: Quickshell.env("HOME") + "/.config/hypr/configs/animations.lua"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                let content = text()
+                let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
+                if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
+
+                let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
+                if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
+            } catch (e) {}
+        }
     }
 
     property real dailyLimit: 14400
@@ -534,76 +603,6 @@ Scope {
         return "image://icon/" + iconVal
     }
 
-    function clipRoundedRect(ctx, x, y, w, h, r) {
-        r = Math.min(r, w / 2, h / 2)
-        ctx.beginPath()
-        ctx.moveTo(x + r, y)
-        ctx.lineTo(x + w - r, y)
-        ctx.arcTo(x + w, y, x + w, y + r, r)
-        ctx.lineTo(x + w, y + h - r)
-        ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
-        ctx.lineTo(x + r, y + h)
-        ctx.arcTo(x, y + h, x, y + h - r, r)
-        ctx.lineTo(x, y + r)
-        ctx.arcTo(x, y, x + r, y, r)
-        ctx.closePath()
-        ctx.clip()
-    }
-
-    FileView {
-        id: colorFile
-        path: Quickshell.env("HOME") + "/.config/hypr/configs/colors.lua"
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (match && match[1]) {
-                    let hex = "#" + match[1]
-                    root.themeBorder = hex
-                    root.themePrimary = hex
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) root.themeBackground = "#" + bgMatch[1]
-            } catch (e) {}
-        }
-    }
-
-    FileView {
-        id: generalConfigFile
-        path: Quickshell.env("HOME") + "/.config/hypr/configs/general.lua"
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.max(14, parseInt(rMatch[1]))
-
-                let bMatch = content.match(/border_size\s*=\s*(\d+)/)
-                if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
-            } catch (e) {}
-        }
-    }
-
-    FileView {
-        id: animConfigFile
-        path: Quickshell.env("HOME") + "/.config/hypr/configs/animations.lua"
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
-                if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
-
-                let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
-                if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
-            } catch (e) {}
-        }
-    }
-
     Component.onCompleted: {
         root.updateTargetMonitor()
         if (root.targetMonitorName === "") {
@@ -623,9 +622,23 @@ Scope {
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: modelData.name === root.targetMonitorName
+            property bool isTargetMonitor: modelData && root.targetMonitorName !== "" && modelData.name === root.targetMonitorName
+            visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
-            visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
+            property int cardWidth: screen ? Math.min(980, screen.width - 48) : 980
+            property int cardHeight: screen ? Math.min(680, screen.height - 80) : 680
+
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    mainCard.forceActiveFocus()
+                }
+            }
+
+            onIsTargetMonitorChanged: {
+                if (isTargetMonitor) {
+                    mainCard.forceActiveFocus()
+                }
+            }
 
             WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "qs-wellbeing"
@@ -634,42 +647,48 @@ Scope {
 
             Shortcut {
                 sequence: "Escape"
+                context: Qt.ApplicationShortcut
                 onActivated: root.quitApp()
             }
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
 
-            mask: Region { item: mainCard }
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
-            Rectangle {
+            Item {
                 id: mainCard
-                width: Math.min(980, parent.width - 48)
-                height: Math.min(680, parent.height - 80)
-                anchors.centerIn: parent
+                anchors.fill: parent
+                focus: isTargetMonitor
                 enabled: !root.isClosing
-
-                radius: root.themeRounding
-                border.width: root.themeBorderSize
-                border.color: Qt.alpha(root.themePrimary, 0.4)
-                color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                antialiasing: true
-                clip: true
 
                 property bool shown: false
+                property bool settled: false
                 property bool panelVisible: shown && !root.isClosing
-                Component.onCompleted: enterTriggerTimer.start()
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
+
+                Component.onCompleted: {
+                    enterTriggerTimer.start()
+                    settleTimer.start()
+                    if (isTargetMonitor) forceActiveFocus()
+                }
+
+                Keys.onEscapePressed: (event) => {
+                    if (root.isClosing) return
+                    event.accepted = true
+                    root.quitApp()
+                }
 
                 Timer {
                     id: enterTriggerTimer
@@ -678,39 +697,33 @@ Scope {
                     onTriggered: mainCard.shown = true
                 }
 
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 60
+                    repeat: false
+                    onTriggered: mainCard.settled = true
+                }
+
                 opacity: panelVisible ? 1.0 : 0.0
+                scale: panelVisible ? 1.0 : 0.94
 
-                transform: [
-                    Scale {
-                        origin.x: mainCard.width / 2
-                        origin.y: mainCard.height / 2
-                        xScale: mainCard.panelVisible ? 1.0 : 0.94
-                        yScale: mainCard.panelVisible ? 1.0 : 0.94
+                transform: Translate {
+                    y: mainCard.panelVisible ? 0 : 12
 
-                        Behavior on xScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                        Behavior on yScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                    },
-                    Translate {
-                        y: mainCard.panelVisible ? 0 : 14
-
-                        Behavior on y {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
-                ]
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -719,16 +732,21 @@ Scope {
                     }
                 }
 
-                Behavior on border.color {
-                    ColorAnimation {
-                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                        easing.type: animStyle.smoothEasing
-                    }
-                }
-
-                MouseArea {
+                Rectangle {
                     anchors.fill: parent
-                    onClicked: (mouse) => mouse.accepted = true
+                    radius: root.themeRounding
+                    border.width: root.themeBorderSize
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    antialiasing: true
+                    clip: true
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -744,7 +762,7 @@ Scope {
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 40
                             radius: headerIconMouse.containsMouse ? 13 : 11
-                            color: Qt.alpha(root.themePrimary, headerIconMouse.containsMouse ? 0.24 : 0.18)
+                            color: Qt.alpha(root.themePrimary, headerIconMouse.containsMouse ? 0.24 : 0.16)
                             border.width: 1
                             border.color: Qt.alpha(root.themePrimary, headerIconMouse.containsMouse ? 0.65 : 0.35)
                             antialiasing: true
@@ -758,7 +776,7 @@ Scope {
                             }
                             Behavior on radius {
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
@@ -819,9 +837,9 @@ Scope {
 
                         Rectangle {
                             Layout.preferredWidth: goalRow.implicitWidth + 20
-                            Layout.preferredHeight: 32
+                            Layout.preferredHeight: 34
                             radius: 9
-                            color: Qt.alpha(root.themePrimary, goalMouse.containsMouse ? 0.24 : 0.18)
+                            color: Qt.alpha(root.themePrimary, goalMouse.containsMouse ? 0.24 : 0.16)
                             border.width: 1
                             border.color: Qt.alpha(root.themePrimary, goalMouse.containsMouse ? 0.60 : 0.35)
                             antialiasing: true
@@ -856,8 +874,6 @@ Scope {
                                     font.family: root.iconFontFamily
                                     font.pixelSize: 13
                                     color: root.themePrimary
-                                    style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
                                 }
 
                                 Text {
@@ -875,6 +891,67 @@ Scope {
                                 id: goalMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            radius: closeHover.containsMouse ? 11 : 9
+                            color: closeHover.containsMouse
+                                   ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
+                                   : root.themeSurface
+                            border.width: 1
+                            border.color: closeHover.containsMouse ? "#ff6b6b" : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+                            scale: closeHover.pressed ? 0.92 : (closeHover.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: root.iconFontFamily
+                                font.pixelSize: 14
+                                color: closeHover.containsMouse ? "#ff6b6b" : root.themeText
+
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: closeHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.quitApp()
                             }
                         }
                     }
@@ -897,7 +974,7 @@ Scope {
                                 radius: Math.max(10, root.themeRounding - 6)
                                 color: todayCardHover.hovered ? root.themeSurfaceHover : root.themeSurface
                                 border.width: 1
-                                border.color: todayCardHover.hovered ? Qt.alpha(root.themePrimary, 0.35) : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                border.color: todayCardHover.hovered ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 HoverHandler { id: todayCardHover }
@@ -1025,7 +1102,7 @@ Scope {
                                             width: 210
                                             height: 7
                                             radius: 3.5
-                                            color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                                            color: Qt.rgba(255, 255, 255, 0.12)
                                             antialiasing: true
 
                                             Canvas {
@@ -1087,9 +1164,9 @@ Scope {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 62
                                         radius: 12
-                                        color: statsHover.hovered ? Qt.rgba(0.05, 0.05, 0.08, 0.80) : Qt.rgba(0.02, 0.02, 0.03, 0.65)
+                                        color: statsHover.hovered ? Qt.rgba(0, 0, 0, 0.62) : Qt.rgba(0, 0, 0, 0.45)
                                         border.width: 1
-                                        border.color: statsHover.hovered ? Qt.alpha(root.themePrimary, 0.35) : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                        border.color: statsHover.hovered ? Qt.alpha(root.themePrimary, 0.40) : Qt.rgba(255, 255, 255, 0.12)
                                         antialiasing: true
 
                                         HoverHandler { id: statsHover }
@@ -1138,7 +1215,7 @@ Scope {
                                                     font.weight: Font.Bold
                                                     Layout.alignment: Qt.AlignHCenter
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.8)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                 }
                                             }
 
@@ -1146,7 +1223,7 @@ Scope {
                                                 Layout.preferredWidth: 1
                                                 Layout.preferredHeight: 34
                                                 Layout.alignment: Qt.AlignVCenter
-                                                color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                                color: Qt.rgba(255, 255, 255, 0.12)
                                             }
 
                                             ColumnLayout {
@@ -1174,7 +1251,7 @@ Scope {
                                                     font.weight: Font.Bold
                                                     Layout.alignment: Qt.AlignHCenter
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.8)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                 }
                                             }
                                         }
@@ -1188,7 +1265,7 @@ Scope {
                                 radius: Math.max(10, root.themeRounding - 6)
                                 color: historyCardHover.hovered ? root.themeSurfaceHover : root.themeSurface
                                 border.width: 1
-                                border.color: historyCardHover.hovered ? Qt.alpha(root.themePrimary, 0.35) : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                border.color: historyCardHover.hovered ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 HoverHandler { id: historyCardHover }
@@ -1261,7 +1338,7 @@ Scope {
                                                     width: barColItem.isBarHovered || barColItem.isBarSelected ? 28 : 26
                                                     height: Math.max(0, barColItem.height - 28)
                                                     radius: 7
-                                                    color: barColItem.isBarHovered ? Qt.rgba(1.0, 1.0, 1.0, 0.12) : Qt.rgba(1.0, 1.0, 1.0, 0.06)
+                                                    color: barColItem.isBarHovered ? Qt.rgba(255, 255, 255, 0.12) : Qt.rgba(255, 255, 255, 0.06)
                                                     antialiasing: true
 
                                                     Behavior on width {
@@ -1290,7 +1367,7 @@ Scope {
                                                     property real targetHeight: model.total > 0 ? Math.max(6, (model.total / root.maxHistoryTotal) * height) : 4
                                                     property real animHeight: mainCard.shown ? targetHeight : 0
                                                     property color barColor: barColItem.isBarSelected
-                                                                             ? "#ffffff"
+                                                                             ? "#FFFFFF"
                                                                              : (barColItem.isBarHovered ? Qt.lighter(root.themePrimary, 1.12) : root.themePrimary)
                                                     opacity: barColItem.isBarSelected || barColItem.isBarHovered ? 1.0 : (model.total > 0 ? 0.85 : 0.30)
 
@@ -1378,10 +1455,10 @@ Scope {
                                                     height: tooltipLayout.implicitHeight + 14
                                                     y: Math.max(0, barCanvas.y + targetBarTop - height - (showTip ? 8 : 2))
                                                     x: Math.max(-barColItem.x, Math.min((barColItem.width - width) / 2, barsRow.width - barColItem.x - width))
-                                                    color: Qt.rgba(0.04, 0.04, 0.06, 0.96)
+                                                    color: Qt.rgba(0, 0, 0, 0.88)
                                                     radius: 9
                                                     border.width: 1
-                                                    border.color: Qt.alpha(root.themePrimary, 0.55)
+                                                    border.color: Qt.alpha(root.themePrimary, 0.45)
                                                     z: 20
                                                     antialiasing: true
 
@@ -1478,7 +1555,7 @@ Scope {
                             radius: Math.max(10, root.themeRounding - 6)
                             color: root.themeSurface
                             border.width: 1
-                            border.color: root.selectedDayIndex !== -1 ? Qt.alpha(root.themePrimary, 0.38) : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                            border.color: root.selectedDayIndex !== -1 ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12)
                             clip: true
                             antialiasing: true
 
@@ -1528,8 +1605,8 @@ Scope {
                                         Layout.preferredHeight: 24
                                         radius: 7
                                         color: backBtnMouse.containsMouse
-                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.28, 0.85)
-                                               : Qt.rgba(1.0, 1.0, 1.0, 0.10)
+                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.24, 0.68)
+                                               : Qt.rgba(0, 0, 0, 0.45)
                                         border.width: 1
                                         border.color: backBtnMouse.containsMouse ? root.themePrimary : Qt.alpha(root.themePrimary, 0.45)
                                         antialiasing: true
@@ -1610,9 +1687,10 @@ Scope {
                                             width: 52
                                             height: 52
                                             radius: 15
-                                            color: Qt.rgba(0.02, 0.02, 0.03, 0.65)
+                                            color: Qt.rgba(0, 0, 0, 0.45)
                                             border.width: 1
-                                            border.color: Qt.alpha(root.themePrimary, 0.32)
+                                            border.color: Qt.alpha(root.themePrimary, 0.35)
+                                            antialiasing: true
 
                                             Text {
                                                 anchors.centerIn: parent
@@ -1684,7 +1762,7 @@ Scope {
                                         contentItem: Rectangle {
                                             implicitWidth: 4
                                             radius: 2
-                                            color: vbar.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.45)
+                                            color: vbar.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.35)
 
                                             Behavior on color {
                                                 ColorAnimation {
@@ -1718,12 +1796,12 @@ Scope {
                                             anchors.bottomMargin: 2
                                             radius: 11
                                             color: appMouse.containsMouse
-                                                   ? Qt.rgba(0.08, 0.08, 0.12, 0.72)
-                                                   : Qt.rgba(0.02, 0.02, 0.03, 0.58)
+                                                   ? Qt.rgba(0, 0, 0, 0.62)
+                                                   : Qt.rgba(0, 0, 0, 0.45)
                                             border.width: 1
                                             border.color: appMouse.containsMouse
                                                           ? Qt.alpha(root.themePrimary, 0.48)
-                                                          : Qt.rgba(1.0, 1.0, 1.0, 0.10)
+                                                          : Qt.rgba(255, 255, 255, 0.12)
                                             antialiasing: true
                                             scale: appMouse.containsMouse ? 1.012 : 1.0
 
@@ -1797,9 +1875,9 @@ Scope {
                                                     width: 36
                                                     height: 36
                                                     radius: appMouse.containsMouse ? 11 : 9
-                                                    color: appMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.20) : Qt.rgba(1.0, 1.0, 1.0, 0.08)
+                                                    color: appMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.20) : Qt.rgba(255, 255, 255, 0.08)
                                                     border.width: 1
-                                                    border.color: appMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.42) : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                                    border.color: appMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.42) : Qt.rgba(255, 255, 255, 0.12)
                                                     Layout.alignment: Qt.AlignVCenter
                                                     antialiasing: true
                                                     scale: appMouse.containsMouse ? 1.06 : 1.0
@@ -1898,7 +1976,7 @@ Scope {
                                                     color: root.themePrimary
                                                     Layout.alignment: Qt.AlignVCenter
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.8)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                 }
                                             }
                                         }
@@ -1913,7 +1991,7 @@ Scope {
                         height: 36
                         color: root.themeSurface
                         border.width: 1
-                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                        border.color: Qt.rgba(255, 255, 255, 0.12)
                         radius: Math.max(10, root.themeRounding - 10)
                         antialiasing: true
 

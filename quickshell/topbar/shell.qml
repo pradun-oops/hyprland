@@ -415,8 +415,8 @@ except Exception:
                     if (!output) return
                     let data = JSON.parse(output)
 
-                    root.cpuTemp = data.cpu
-                    root.gpuTemp = data.gpu
+                    root.cpuTemp = String(Math.round(parseFloat(data.cpu) || 0))
+                    root.gpuTemp = String(Math.round(parseFloat(data.gpu) || 0))
                     root.batCap = data.bat
                     root.isCharging = data.charging
 
@@ -457,14 +457,14 @@ for tz in glob.glob('/sys/class/thermal/thermal_zone*'):
             t = f.read().strip()
             if any(x in t for x in ['x86_pkg_temp', 'coretemp', 'Tdie', 'cpu']):
                 with open(tz + '/temp') as tf:
-                    cpu = int(tf.read().strip()) // 1000
+                    cpu = int(round(float(tf.read().strip()) / 1000.0))
                     break
     except Exception:
         pass
 if cpu == 0:
     try:
         with open('/sys/class/thermal/thermal_zone0/temp') as f:
-            cpu = int(f.read().strip()) // 1000
+            cpu = int(round(float(f.read().strip()) / 1000.0))
     except Exception:
         cpu = 0
 
@@ -472,7 +472,8 @@ gpu = "0"
 try:
     res = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"], capture_output=True, text=True, timeout=1)
     if res.returncode == 0 and res.stdout.strip():
-        gpu = res.stdout.strip()
+        val = res.stdout.strip().splitlines()[0].strip()
+        gpu = str(int(round(float(val))))
 except Exception:
     pass
 
@@ -613,6 +614,28 @@ print(json.dumps({
                                   : Qt.alpha(root.themePrimary, barIsland.isExpanded ? 0.55 : 0.35)
                     antialiasing: true
                     clip: true
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: barIsland.radius
+                        gradient: Gradient {
+                            orientation: Gradient.Vertical
+                            GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, barIsland.isExpanded ? 0.08 : 0.05) }
+                            GradientStop { position: 0.5; color: "transparent" }
+                            GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.16) }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: root.themeBorderSize
+                        radius: Math.max(0, barIsland.radius - root.themeBorderSize)
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Qt.rgba(255, 255, 255, barIsland.isExpanded ? 0.16 : 0.11)
+                        antialiasing: true
+                        z: 5
+                    }
 
                     MouseArea {
                         anchors.fill: parent
@@ -1146,7 +1169,7 @@ print(json.dumps({
                                         }
                                     }
                                     Text {
-                                        text: root.cpuTemp + "°C"
+                                        text: Math.round(parseFloat(root.cpuTemp) || 0) + "°C"
                                         color: root.themeText
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
@@ -1169,7 +1192,7 @@ print(json.dumps({
                                     spacing: 4
                                     Text {
                                         text: "󰢮"
-                                        color: parseInt(root.gpuTemp) >= 80 ? "#f87171" : root.themePrimary
+                                        color: Math.round(parseFloat(root.gpuTemp) || 0) >= 80 ? "#f87171" : root.themePrimary
                                         font.pixelSize: 14
                                         font.family: root.iconFontFamily
                                         anchors.verticalCenter: parent.verticalCenter
@@ -1184,7 +1207,7 @@ print(json.dumps({
                                         }
                                     }
                                     Text {
-                                        text: root.gpuTemp + "°C"
+                                        text: Math.round(parseFloat(root.gpuTemp) || 0) + "°C"
                                         color: root.themeText
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
@@ -1413,13 +1436,17 @@ print(json.dumps({
                         }
 
                         Rectangle {
-                            id: appsDrawer
+                            id: appsTray
                             height: root.islandHeight - 10
-                            width: root.runningAppsList.length > 0 ? (appsHover.hovered ? appsRow.implicitWidth + 36 : 28) : 0
+                            width: root.runningAppsList.length > 0 ? (appsRow.implicitWidth + 10) : 0
                             radius: height / 2
-                            color: appsHover.hovered ? style.hoverColor : style.pillBg
+                            color: appsTrayHover.hovered
+                                   ? root.mixColor(root.themeBackground, root.themePrimary, 0.14, 0.54)
+                                   : style.pillBg
                             border.width: root.runningAppsList.length > 0 ? 1 : 0
-                            border.color: appsHover.hovered ? Qt.alpha(root.themePrimary, 0.55) : style.pillBorder
+                            border.color: appsTrayHover.hovered
+                                          ? Qt.alpha(root.themePrimary, 0.45)
+                                          : style.pillBorder
                             visible: root.runningAppsList.length > 0
                             anchors.verticalCenter: parent.verticalCenter
                             antialiasing: true
@@ -1444,137 +1471,134 @@ print(json.dumps({
                                 }
                             }
 
-                            HoverHandler { id: appsHover }
+                            HoverHandler { id: appsTrayHover }
 
                             Row {
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
-                                x: 7
+                                id: appsRow
+                                anchors.centerIn: parent
+                                spacing: 4
 
-                                Text {
-                                    text: "󰅂"
-                                    color: root.themePrimary
-                                    font.pixelSize: 13
-                                    font.family: root.iconFontFamily
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    rotation: appsHover.hovered ? 180 : 0
-                                    style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
-
-                                    Behavior on rotation {
+                                add: Transition {
+                                    ParallelAnimation {
                                         NumberAnimation {
-                                            duration: root.animEnabled ? animStyle.morphDuration : 0
-                                            easing.type: animStyle.expoEasing
+                                            property: "opacity"
+                                            from: 0.0
+                                            to: 1.0
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                        NumberAnimation {
+                                            property: "scale"
+                                            from: 0.65
+                                            to: 1.0
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
                                 }
 
-                                Row {
-                                    id: appsRow
-                                    spacing: 4
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    opacity: appsHover.hovered ? 1.0 : 0.0
-                                    scale: appsHover.hovered ? 1.0 : 0.90
-                                    visible: opacity > 0.01
-
-                                    Behavior on opacity {
-                                        NumberAnimation {
-                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
+                                move: Transition {
+                                    NumberAnimation {
+                                        properties: "x,y"
+                                        duration: root.animEnabled ? animStyle.morphDuration : 0
+                                        easing.type: animStyle.expoEasing
                                     }
+                                }
 
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: root.animEnabled ? animStyle.morphDuration : 0
-                                            easing.type: animStyle.expoEasing
-                                        }
-                                    }
+                                Repeater {
+                                    model: root.runningAppsList
+                                    delegate: Rectangle {
+                                        width: 22
+                                        height: 22
+                                        radius: appItemMouse.containsMouse ? 8 : 11
+                                        color: appItemMouse.containsMouse
+                                               ? Qt.alpha(root.themePrimary, 0.24)
+                                               : Qt.rgba(255, 255, 255, 0.05)
+                                        border.width: 1
+                                        border.color: appItemMouse.containsMouse
+                                                      ? root.themePrimary
+                                                      : Qt.rgba(255, 255, 255, 0.10)
+                                        scale: appItemMouse.pressed ? 0.88 : (appItemMouse.containsMouse ? 1.08 : 1.0)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        antialiasing: true
 
-                                    add: Transition {
-                                        ParallelAnimation {
+                                        Behavior on scale {
                                             NumberAnimation {
-                                                property: "opacity"
-                                                from: 0.0
-                                                to: 1.0
-                                                duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                            NumberAnimation {
-                                                property: "scale"
-                                                from: 0.75
-                                                to: 1.0
                                                 duration: root.animEnabled ? animStyle.scaleDuration : 0
                                                 easing.type: animStyle.smoothEasing
                                             }
                                         }
-                                    }
-
-                                    move: Transition {
-                                        NumberAnimation {
-                                            properties: "x,y"
-                                            duration: root.animEnabled ? animStyle.morphDuration : 0
-                                            easing.type: animStyle.expoEasing
+                                        Behavior on radius {
+                                            NumberAnimation {
+                                                duration: root.animEnabled ? animStyle.microDuration : 0
+                                                easing.type: animStyle.smoothEasing
+                                            }
                                         }
-                                    }
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: animStyle.microDuration
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
+                                        Behavior on border.color {
+                                            ColorAnimation {
+                                                duration: animStyle.microDuration
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
 
-                                    Repeater {
-                                        model: root.runningAppsList
-                                        delegate: Rectangle {
-                                            width: 24
-                                            height: 24
-                                            radius: 12
-                                            color: appItemMouse.containsMouse ? style.hoverColor : "transparent"
-                                            scale: appItemMouse.pressed ? 0.88 : (appItemMouse.containsMouse ? 1.08 : 1.0)
-                                            anchors.verticalCenter: parent.verticalCenter
+                                        Image {
+                                            id: trayIconImg
+                                            anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: -1
+                                            width: 13
+                                            height: 13
+                                            sourceSize: Qt.size(26, 26)
+                                            source: modelData.icon || ""
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: true
+                                            visible: modelData.icon !== "" && status === Image.Ready
+                                        }
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: -1
+                                            visible: !trayIconImg.visible
+                                            text: modelData.glyph || "󰀻"
+                                            font.family: root.iconFontFamily
+                                            font.pixelSize: 11
+                                            color: appItemMouse.containsMouse ? root.themeText : root.themePrimary
+                                            style: Text.Raised
+                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                        }
+
+                                        Rectangle {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            anchors.bottom: parent.bottom
+                                            anchors.bottomMargin: 1.5
+                                            width: appItemMouse.containsMouse ? 6 : 3
+                                            height: 2
+                                            radius: 1
+                                            color: root.themePrimary
                                             antialiasing: true
 
-                                            Behavior on scale {
+                                            Behavior on width {
                                                 NumberAnimation {
-                                                    duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                                    duration: root.animEnabled ? animStyle.microDuration : 0
                                                     easing.type: animStyle.smoothEasing
                                                 }
                                             }
-                                            Behavior on color {
-                                                ColorAnimation {
-                                                    duration: animStyle.microDuration
-                                                    easing.type: animStyle.smoothEasing
-                                                }
-                                            }
+                                        }
 
-                                            Image {
-                                                id: trayIconImg
-                                                anchors.centerIn: parent
-                                                width: 15
-                                                height: 15
-                                                sourceSize: Qt.size(30, 30)
-                                                source: modelData.icon || ""
-                                                fillMode: Image.PreserveAspectFit
-                                                smooth: true
-                                                visible: modelData.icon !== "" && status === Image.Ready
-                                            }
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                visible: !trayIconImg.visible
-                                                text: modelData.glyph || "󰀻"
-                                                font.family: root.iconFontFamily
-                                                font.pixelSize: 12
-                                                color: root.themePrimary
-                                                style: Text.Raised
-                                                styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                            }
-
-                                            MouseArea {
-                                                id: appItemMouse
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: (mouse) => {
-                                                    if (mouse.button === Qt.RightButton) root.exec("pkill -x " + modelData.process)
-                                                    else root.exec(modelData.process)
-                                                }
+                                        MouseArea {
+                                            id: appItemMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: (mouse) => {
+                                                if (mouse.button === Qt.RightButton) root.exec("pkill -x " + modelData.process)
+                                                else root.exec(modelData.process)
                                             }
                                         }
                                     }

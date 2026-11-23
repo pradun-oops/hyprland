@@ -30,24 +30,36 @@ Scope {
         property var exitEasing: Easing.OutQuint
     }
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeOnPrimary: "#0d0e11"
+    property color themeText: "#FFFFFF"
     property color themeTextMuted: "#D4D4D8"
 
-    property int themeRounding: 16
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(1.0, 1.0, 1.0, 0.08)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
 
     property int volumePct: 0
     property bool isMuted: false
     property bool osdActive: false
     property bool osdShown: false
+    property bool osdSettled: false
     property bool osdVisible: osdActive && osdShown
     property string lockedMon: ""
+
+    function mixColor(c1, c2, ratio, alphaVal) {
+        let col1 = Qt.color(c1)
+        let col2 = Qt.color(c2)
+        let r = col1.r * (1 - ratio) + col2.r * ratio
+        let g = col1.g * (1 - ratio) + col2.g * ratio
+        let b = col1.b * (1 - ratio) + col2.b * ratio
+        return Qt.rgba(r, g, b, alphaVal)
+    }
 
     function clipRoundedRect(ctx, x, y, w, h, r) {
         r = Math.min(r, w / 2, h / 2)
@@ -68,8 +80,10 @@ Scope {
     function openOSD() {
         if (!root.osdActive) {
             root.osdShown = false
+            root.osdSettled = false
             root.osdActive = true
             enterTriggerTimer.restart()
+            settleTriggerTimer.restart()
         } else {
             root.osdShown = true
         }
@@ -78,9 +92,11 @@ Scope {
 
     function closeOSD() {
         enterTriggerTimer.stop()
+        settleTriggerTimer.stop()
         autoHideTimer.stop()
         root.osdActive = false
         root.osdShown = false
+        root.osdSettled = false
     }
 
     Timer {
@@ -88,6 +104,13 @@ Scope {
         interval: 16
         repeat: false
         onTriggered: root.osdShown = true
+    }
+
+    Timer {
+        id: settleTriggerTimer
+        interval: animStyle.enterDuration + 60
+        repeat: false
+        onTriggered: root.osdSettled = true
     }
 
     Timer {
@@ -128,7 +151,7 @@ Scope {
         onLoaded: {
             try {
                 let content = text()
-                let borderMatch = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/)
+                let borderMatch = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
                 if (borderMatch && borderMatch[1]) {
                     root.themeBorder = "#" + borderMatch[1]
                     root.themePrimary = "#" + borderMatch[1]
@@ -275,19 +298,22 @@ Scope {
                 color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                 border.width: root.themeBorderSize
                 border.color: root.isMuted
-                              ? Qt.rgba(1.0, 0.27, 0.23, 0.55)
-                              : (mainArea.containsMouse ? Qt.alpha(root.themePrimary, 0.65) : Qt.alpha(root.themePrimary, 0.40))
+                              ? Qt.rgba(1.0, 0.27, 0.23, mainArea.containsMouse ? 0.65 : 0.45)
+                              : (mainArea.containsMouse ? Qt.alpha(root.themePrimary, 0.65) : Qt.alpha(root.themePrimary, 0.35))
                 antialiasing: true
                 clip: true
 
+                layer.enabled: root.animEnabled && !root.osdSettled && root.osdVisible
+                layer.smooth: true
+
                 opacity: root.osdVisible ? 1.0 : 0.0
                 scale: root.osdVisible
-                       ? (mainArea.pressed ? 0.96 : (mainArea.containsMouse ? 1.025 : 1.0))
-                       : 0.92
+                       ? (mainArea.pressed ? 0.96 : (mainArea.containsMouse ? 1.035 : 1.0))
+                       : 0.94
                 enabled: root.osdVisible
 
                 transform: Translate {
-                    x: root.osdVisible ? 0 : 18
+                    x: root.osdVisible ? 0 : 16
                     Behavior on x {
                         NumberAnimation {
                             duration: (root.animEnabled && root.osdVisible) ? animStyle.enterDuration : 0
@@ -318,6 +344,35 @@ Scope {
                     ColorAnimation {
                         duration: (root.animEnabled && root.osdVisible) ? animStyle.fadeDuration : 0
                         easing.type: animStyle.smoothEasing
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: root.themeRounding
+                    gradient: Gradient {
+                        orientation: Gradient.Vertical
+                        GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, mainArea.containsMouse ? 0.09 : 0.05) }
+                        GradientStop { position: 0.45; color: "transparent" }
+                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.18) }
+                    }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: root.themeBorderSize
+                    radius: Math.max(0, root.themeRounding - root.themeBorderSize)
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Qt.rgba(255, 255, 255, mainArea.containsMouse ? 0.18 : 0.12)
+                    antialiasing: true
+                    z: 5
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && root.osdVisible) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
                     }
                 }
 
@@ -366,12 +421,12 @@ Scope {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 34
                         Layout.preferredHeight: 34
-                        radius: mainArea.containsMouse ? 12 : 10
-                        color: Qt.alpha(root.isMuted ? "#FF453A" : root.themePrimary, mainArea.containsMouse ? 0.24 : 0.18)
+                        radius: mainArea.containsMouse ? 13 : 10
+                        color: Qt.alpha(root.isMuted ? "#FF453A" : root.themePrimary, mainArea.containsMouse ? 0.24 : 0.16)
                         border.width: 1
-                        border.color: Qt.alpha(root.isMuted ? "#FF453A" : root.themePrimary, mainArea.containsMouse ? 0.52 : 0.35)
+                        border.color: Qt.alpha(root.isMuted ? "#FF453A" : root.themePrimary, mainArea.containsMouse ? 0.65 : 0.35)
                         antialiasing: true
-                        scale: root.isMuted ? 0.94 : (mainArea.containsMouse ? 1.06 : 1.0)
+                        scale: root.isMuted ? 0.94 : (mainArea.containsMouse ? 1.05 : 1.0)
 
                         Behavior on scale {
                             NumberAnimation {
@@ -406,7 +461,7 @@ Scope {
                             font.pixelSize: 19
                             font.family: root.iconFontFamily
                             style: Text.Raised
-                            styleColor: Qt.rgba(0, 0, 0, 0.65)
+                            styleColor: Qt.rgba(0, 0, 0, 0.85)
 
                             Behavior on color {
                                 ColorAnimation {
@@ -433,12 +488,20 @@ Scope {
                             id: volTrough
                             anchors.fill: parent
                             radius: width / 2
-                            color: root.themeSurface
+                            color: mainArea.containsMouse ? root.themeSurfaceHover : root.themeSurface
                             border.width: 1
-                            border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                            border.color: mainArea.containsMouse
+                                          ? Qt.alpha(root.isMuted ? "#FF453A" : root.themePrimary, 0.45)
+                                          : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
 
                             Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && root.osdVisible) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on border.color {
                                 ColorAnimation {
                                     duration: (root.animEnabled && root.osdVisible) ? animStyle.fadeDuration : 0
                                     easing.type: animStyle.smoothEasing
@@ -448,10 +511,12 @@ Scope {
                             Canvas {
                                 id: fillCanvas
                                 anchors.fill: parent
+                                anchors.margins: 1
                                 antialiasing: true
 
                                 property real fillRatio: root.isMuted ? 0 : Math.max(0, Math.min(100, root.animatedVolume)) / 100
                                 property color fillColor: root.isMuted ? "#FF453A" : root.themePrimary
+                                property color baseTint: root.mixColor(root.themeBackground, fillColor, 0.45, 0.92)
 
                                 Behavior on fillColor {
                                     ColorAnimation {
@@ -462,6 +527,7 @@ Scope {
 
                                 onFillRatioChanged: requestPaint()
                                 onFillColorChanged: requestPaint()
+                                onBaseTintChanged: requestPaint()
                                 onWidthChanged: requestPaint()
                                 onHeightChanged: requestPaint()
                                 onAvailableChanged: if (available) requestPaint()
@@ -473,8 +539,16 @@ Scope {
                                     ctx.save()
                                     root.clipRoundedRect(ctx, 0, 0, width, height, width / 2)
                                     var fh = height * fillRatio
-                                    ctx.fillStyle = fillColor
-                                    ctx.fillRect(0, height - fh, width, fh)
+                                    var topY = height - fh
+                                    var grad = ctx.createLinearGradient(0, topY, 0, height)
+                                    grad.addColorStop(0.0, fillColor)
+                                    grad.addColorStop(1.0, baseTint)
+                                    ctx.fillStyle = grad
+                                    ctx.fillRect(0, topY, width, fh)
+                                    if (fh > 3) {
+                                        ctx.fillStyle = "rgba(255, 255, 255, 0.42)"
+                                        ctx.fillRect(0, topY, width, 1.5)
+                                    }
                                     ctx.restore()
                                 }
                             }
@@ -486,12 +560,12 @@ Scope {
                         Layout.alignment: Qt.AlignHCenter
                         horizontalAlignment: Text.AlignHCenter
                         text: root.isMuted ? "Mute" : Math.round(Math.min(100, root.animatedVolume)) + "%"
-                        color: root.isMuted ? "#FF453A" : root.themeText
-                        font.pixelSize: 12
+                        color: root.isMuted ? "#FF453A" : (mainArea.containsMouse ? root.themePrimary : root.themeText)
+                        font.pixelSize: 11
                         font.weight: Font.Bold
                         font.family: root.fontFamily
                         style: Text.Raised
-                        styleColor: Qt.rgba(0, 0, 0, 0.75)
+                        styleColor: Qt.rgba(0, 0, 0, 0.85)
 
                         Behavior on color {
                             ColorAnimation {

@@ -20,7 +20,8 @@ Scope {
     FileView {
         id: posConfigFile
         path: Quickshell.env("HOME") + "/.config/quickshell/json/dashboard_pos.json"
-        watchChanges: false
+        watchChanges: true
+        onFileChanged: reload()
         onLoaded: {
             try {
                 let raw = text().trim()
@@ -36,10 +37,6 @@ Scope {
         }
     }
 
-    Process {
-        id: savePosProcess
-    }
-
     function savePosition(top, right) {
         let validTop = Math.max(0, Math.round(top))
         let validRight = Math.max(0, Math.round(right))
@@ -52,11 +49,8 @@ Scope {
         let jsonTmp = jsonFile + ".tmp"
         let jsonStr = JSON.stringify({ marginTop: validTop, marginRight: validRight })
 
-        let cmd = "mkdir -p '" + jsonDir + "' && echo '" + jsonStr + "' > '" + jsonTmp + "' && mv '" + jsonTmp + "' '" + jsonFile + "'"
-
-        savePosProcess.running = false
-        savePosProcess.command = ["bash", "-c", cmd]
-        savePosProcess.running = true
+        let cmd = "mkdir -p '" + jsonDir + "' && printf '%s\\n' '" + jsonStr + "' > '" + jsonTmp + "' && mv '" + jsonTmp + "' '" + jsonFile + "'"
+        Quickshell.execDetached(["bash", "-c", cmd])
     }
 
     property color themeBorder: "#ffb3af"
@@ -257,11 +251,8 @@ Scope {
         }
     }
 
-    Process { id: execProcess }
     function exec(cmd) {
-        execProcess.running = false
-        execProcess.command = ["bash", "-c", "(" + cmd + ") >/dev/null 2>&1 & disown"]
-        execProcess.running = true
+        Quickshell.execDetached(["bash", "-c", cmd])
     }
 
     function cycleAudioSink() {
@@ -318,7 +309,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.max(14, parseInt(rMatch[1]))
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
 
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
@@ -594,7 +585,7 @@ Scope {
         radius: Math.max(10, root.themeRounding - 6)
         color: root.themeSurface
         border.width: 1
-        border.color: cardHover.hovered ? Qt.alpha(root.themePrimary, 0.38) : Qt.rgba(255, 255, 255, 0.10)
+        border.color: cardHover.hovered ? Qt.alpha(root.themePrimary, 0.38) : Qt.rgba(255, 255, 255, 0.12)
         antialiasing: true
         implicitHeight: 92
 
@@ -734,38 +725,27 @@ Scope {
 
             anchors {
                 top: true
-                bottom: true
-                left: true
                 right: true
             }
 
-            mask: Region { item: bgCard }
+            margins {
+                top: root.savedMarginTop
+                right: root.savedMarginRight
+            }
+
+            implicitWidth: 437
+            implicitHeight: cardLayout.implicitHeight + 40
             color: "transparent"
 
             Item {
-                id: bgCard
-                width: 437
-                height: cardLayout.implicitHeight + 40
+                id: widgetCard
+                anchors.fill: parent
 
                 property bool shown: false
                 property bool settled: false
 
                 layer.enabled: root.animEnabled && !settled
                 layer.smooth: true
-
-                Binding {
-                    target: bgCard
-                    property: "x"
-                    value: Math.max(0, desktopDashboard.width - bgCard.width - root.savedMarginRight)
-                    when: !dragArea.drag.active && desktopDashboard.width > 0
-                }
-
-                Binding {
-                    target: bgCard
-                    property: "y"
-                    value: Math.max(0, root.savedMarginTop)
-                    when: !dragArea.drag.active
-                }
 
                 Component.onCompleted: {
                     shown = true
@@ -776,14 +756,14 @@ Scope {
                     id: settleTimer
                     interval: animStyle.enterDuration + 40
                     repeat: false
-                    onTriggered: bgCard.settled = true
+                    onTriggered: widgetCard.settled = true
                 }
 
                 opacity: shown ? 1.0 : 0.0
                 scale: shown ? 1.0 : 0.94
 
                 transform: Translate {
-                    y: bgCard.shown ? 0 : 10
+                    y: widgetCard.shown ? 0 : 10
                     Behavior on y {
                         NumberAnimation {
                             duration: root.animEnabled ? animStyle.enterDuration : 0
@@ -807,38 +787,55 @@ Scope {
                 }
 
                 Rectangle {
-                    id: bgCardShape
                     anchors.fill: parent
                     radius: root.themeRounding
                     color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                     border.width: root.themeBorderSize
-                    border.color: dragArea.drag.active ? root.themePrimary : Qt.alpha(root.themePrimary, 0.35)
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
                     antialiasing: true
                     clip: true
-
-                    Behavior on border.color {
-                        ColorAnimation {
-                            duration: root.animEnabled ? animStyle.microDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                    }
                 }
 
                 MouseArea {
-                    id: dragArea
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton
-                    cursorShape: drag.active ? Qt.ClosedHandCursor : Qt.ArrowCursor
-                    drag.target: bgCard
-                    drag.axis: Drag.XAndYAxis
-                    drag.minimumX: 0
-                    drag.maximumX: Math.max(0, desktopDashboard.width - bgCard.width)
-                    drag.minimumY: 0
-                    drag.maximumY: Math.max(0, desktopDashboard.height - bgCard.height)
-                    drag.threshold: 2
+                    cursorShape: isDragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    pressAndHoldInterval: 150
+                    z: 1
+
+                    property real startX: 0
+                    property real startY: 0
+                    property bool isDragging: false
+
+                    onPressed: (mouse) => {
+                        startX = mouse.x
+                        startY = mouse.y
+                    }
+
+                    onPressAndHold: (mouse) => {
+                        isDragging = true
+                        startX = mouse.x
+                        startY = mouse.y
+                    }
+
+                    onPositionChanged: (mouse) => {
+                        if (isDragging) {
+                            let dx = mouse.x - startX
+                            let dy = mouse.y - startY
+                            if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
+                                let maxRight = desktopDashboard.screen ? Math.max(0, desktopDashboard.screen.width - desktopDashboard.width) : 9999
+                                let maxTop = desktopDashboard.screen ? Math.max(0, desktopDashboard.screen.height - desktopDashboard.height) : 9999
+                                root.savedMarginRight = Math.max(0, Math.min(maxRight, root.savedMarginRight - dx))
+                                root.savedMarginTop = Math.max(0, Math.min(maxTop, root.savedMarginTop + dy))
+                            }
+                        }
+                    }
 
                     onReleased: {
-                        root.savePosition(bgCard.y, Math.max(0, desktopDashboard.width - bgCard.x - bgCard.width))
+                        if (isDragging) {
+                            isDragging = false
+                            root.savePosition(root.savedMarginTop, root.savedMarginRight)
+                        }
                     }
                 }
 
@@ -849,6 +846,7 @@ Scope {
                     anchors.right: parent.right
                     anchors.margins: 20
                     spacing: 12
+                    z: 10
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1086,7 +1084,7 @@ Scope {
                             radius: Math.max(10, root.themeRounding - 6)
                             color: root.themeSurface
                             border.width: 1
-                            border.color: Qt.rgba(255, 255, 255, 0.10)
+                            border.color: Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
 
                             ColumnLayout {
@@ -1161,7 +1159,7 @@ Scope {
                             radius: Math.max(10, root.themeRounding - 6)
                             color: root.themeSurface
                             border.width: 1
-                            border.color: weatherMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.10)
+                            border.color: weatherMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
                             scale: weatherMouse.pressed ? 0.97 : 1.0
 
@@ -1261,7 +1259,7 @@ Scope {
                         radius: Math.max(10, root.themeRounding - 6)
                         color: root.themeSurface
                         border.width: 1
-                        border.color: Qt.rgba(255, 255, 255, 0.10)
+                        border.color: Qt.rgba(255, 255, 255, 0.12)
                         antialiasing: true
 
                         RowLayout {
@@ -1315,7 +1313,7 @@ Scope {
                                 Layout.fillHeight: true
                                 Layout.topMargin: 4
                                 Layout.bottomMargin: 4
-                                color: Qt.rgba(255, 255, 255, 0.10)
+                                color: Qt.rgba(255, 255, 255, 0.12)
                             }
 
                             RowLayout {
@@ -1363,7 +1361,7 @@ Scope {
                                 Layout.fillHeight: true
                                 Layout.topMargin: 4
                                 Layout.bottomMargin: 4
-                                color: Qt.rgba(255, 255, 255, 0.10)
+                                color: Qt.rgba(255, 255, 255, 0.12)
                             }
 
                             RowLayout {

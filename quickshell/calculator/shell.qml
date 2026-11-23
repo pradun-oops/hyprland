@@ -43,21 +43,22 @@ Scope {
 
     Shortcut {
         sequence: "Escape"
+        context: Qt.ApplicationShortcut
         onActivated: root.quitApp()
     }
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.04, 0.04, 0.06, 0.55)
-    property color themeSurfaceHover: Qt.rgba(0.12, 0.12, 0.15, 0.70)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -103,14 +104,11 @@ Scope {
         onLoaded: {
             try {
                 let content = text()
-                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/)
+                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
                 if (match && match[1]) {
-                    root.themeBorder = "#" + match[1]
-                    root.themePrimary = "#" + match[1]
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
+                    let hex = "#" + match[1]
+                    root.themeBorder = hex
+                    root.themePrimary = hex
                 }
             } catch (e) {}
         }
@@ -300,8 +298,8 @@ Scope {
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: modelData.name === root.targetMonitorName
-            visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
+            property bool isTargetMonitor: modelData && modelData.name === root.targetMonitorName
+            visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-calculator"
@@ -310,36 +308,66 @@ Scope {
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
+
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - implicitHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - implicitWidth) / 2)) : 0
+            }
+
+            implicitWidth: Math.max(1, Math.round(container.width))
+            implicitHeight: Math.max(1, Math.round(container.height))
             color: "transparent"
 
-            MouseArea {
-                width: win.width
-                height: win.height
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
             Item {
-                id: dragContainer
-                width: container.implicitWidth
-                height: container.implicitHeight
-
-                x: (win.width - width) / 2
-                y: (win.height - height) / 2
-
+                id: container
+                width: mainLayout.implicitWidth + 40
+                height: mainLayout.implicitHeight + 40
                 focus: isTargetMonitor
+                enabled: !root.isClosing
 
-                Component.onCompleted: { if (isTargetMonitor) forceActiveFocus() }
-                onFocusChanged: { if (isTargetMonitor && !focus) forceActiveFocus() }
+                property bool shown: false
+                property bool settled: false
+                property bool panelVisible: shown && !root.isClosing
 
-                DragHandler {
-                    target: dragContainer
-                    enabled: !root.isClosing
-                    cursorShape: Qt.ClosedHandCursor
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
+
+                Component.onCompleted: {
+                    enterTriggerTimer.start()
+                    settleTimer.start()
+                    if (isTargetMonitor) forceActiveFocus()
+                }
+
+                onFocusChanged: {
+                    if (isTargetMonitor && !focus) forceActiveFocus()
+                }
+
+                Connections {
+                    target: root
+                    function onIsExpertModeChanged() {
+                        container.settled = false
+                        settleTimer.restart()
+                    }
+                    function onShowHistoryChanged() {
+                        container.settled = false
+                        settleTimer.restart()
+                    }
+                }
+
+                Timer {
+                    id: enterTriggerTimer
+                    interval: 16
+                    repeat: false
+                    onTriggered: container.shown = true
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.morphDuration + 40
+                    repeat: false
+                    onTriggered: container.settled = true
                 }
 
                 Keys.onPressed: (event) => {
@@ -361,109 +389,66 @@ Scope {
                     event.accepted = true
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: (mouse) => mouse.accepted = true
+                opacity: panelVisible ? 1.0 : 0.0
+                scale: panelVisible ? 1.0 : 0.94
+
+                transform: Translate {
+                    y: container.panelVisible ? 0 : 12
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
+                        }
+                    }
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
+                    }
+                }
+
+                Behavior on width {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on height {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
                 }
 
                 Rectangle {
-                    id: container
-                    implicitWidth: mainLayout.implicitWidth + 40
-                    implicitHeight: mainLayout.implicitHeight + 40
-
-                    property bool shown: false
-                    property bool settled: false
-                    property bool panelVisible: shown && !root.isClosing
-
-                    layer.enabled: root.animEnabled && !settled && !root.isClosing
-                    layer.smooth: true
-
-                    Component.onCompleted: {
-                        enterTriggerTimer.start()
-                        settleTimer.start()
-                    }
-
-                    Timer {
-                        id: enterTriggerTimer
-                        interval: 16
-                        repeat: false
-                        onTriggered: container.shown = true
-                    }
-
-                    Timer {
-                        id: settleTimer
-                        interval: animStyle.enterDuration + 60
-                        repeat: false
-                        onTriggered: container.settled = true
-                    }
-
-                    opacity: panelVisible ? 1.0 : 0.0
-                    enabled: !root.isClosing
-
-                    transform: [
-                        Scale {
-                            origin.x: container.width / 2
-                            origin.y: container.height / 2
-                            xScale: container.panelVisible ? 1.0 : 0.94
-                            yScale: container.panelVisible ? 1.0 : 0.94
-
-                            Behavior on xScale {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                            Behavior on yScale {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                        },
-                        Translate {
-                            y: container.panelVisible ? 0 : 12
-
-                            Behavior on y {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                        }
-                    ]
-
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.fadeDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                    }
-
-                    Behavior on implicitWidth {
-                        NumberAnimation {
-                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                            easing.type: animStyle.expoEasing
-                        }
-                    }
-
-                    Behavior on implicitHeight {
-                        NumberAnimation {
-                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                            easing.type: animStyle.expoEasing
-                        }
-                    }
-
+                    anchors.fill: parent
                     radius: root.themeRounding
                     color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                     border.width: root.themeBorderSize
-                    border.color: Qt.alpha(root.themePrimary, 0.40)
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
                     antialiasing: true
                     clip: true
+                }
+
+                ColumnLayout {
+                    id: mainLayout
+                    anchors.centerIn: parent
+                    spacing: 18
 
                     RowLayout {
-                        id: mainLayout
-                        anchors.centerIn: parent
-                        spacing: 18
+                        Layout.fillWidth: true
+                        spacing: 14
 
                         ColumnLayout {
                             spacing: 14
@@ -474,8 +459,8 @@ Scope {
 
                                 Rectangle {
                                     Layout.alignment: Qt.AlignVCenter
-                                    width: 34
-                                    height: 34
+                                    width: 36
+                                    height: 36
                                     radius: 10
                                     color: Qt.alpha(root.themePrimary, 0.16)
                                     border.width: 1
@@ -498,19 +483,19 @@ Scope {
                                     font.weight: Font.Bold
                                     font.family: root.fontFamily
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                     Layout.fillWidth: true
                                 }
 
                                 Rectangle {
                                     width: 88
                                     height: 34
-                                    radius: modeArea.containsMouse ? 12 : 10
+                                    radius: modeArea.containsMouse ? 11 : 9
                                     color: root.isExpertMode
-                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.75)
+                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.65)
                                            : (modeArea.containsMouse ? root.themeSurfaceHover : root.themeSurface)
                                     border.width: 1
-                                    border.color: root.isExpertMode ? Qt.alpha(root.themePrimary, 0.6) : Qt.rgba(1, 1, 1, 0.14)
+                                    border.color: root.isExpertMode ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
                                     antialiasing: true
                                     scale: modeArea.pressed ? 0.95 : (modeArea.containsMouse ? 1.03 : 1.0)
 
@@ -563,7 +548,7 @@ Scope {
                                             font.weight: Font.Bold
                                             font.family: root.fontFamily
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
                                             Behavior on color {
                                                 ColorAnimation {
                                                     duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
@@ -585,12 +570,12 @@ Scope {
                                 Rectangle {
                                     width: 34
                                     height: 34
-                                    radius: histArea.containsMouse ? 12 : 10
+                                    radius: histArea.containsMouse ? 11 : 9
                                     color: root.showHistory
-                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.75)
+                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.65)
                                            : (histArea.containsMouse ? root.themeSurfaceHover : root.themeSurface)
                                     border.width: 1
-                                    border.color: root.showHistory ? Qt.alpha(root.themePrimary, 0.6) : Qt.rgba(1, 1, 1, 0.14)
+                                    border.color: root.showHistory ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
                                     antialiasing: true
                                     scale: histArea.pressed ? 0.95 : (histArea.containsMouse ? 1.05 : 1.0)
 
@@ -626,7 +611,7 @@ Scope {
                                         font.pixelSize: 16
                                         font.family: root.iconFontFamily
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
                                         Behavior on color {
                                             ColorAnimation {
                                                 duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
@@ -643,15 +628,67 @@ Scope {
                                         onClicked: root.showHistory = !root.showHistory
                                     }
                                 }
+
+                                Rectangle {
+                                    width: 34
+                                    height: 34
+                                    radius: closeArea.containsMouse ? 11 : 9
+                                    color: closeArea.containsMouse ? Qt.alpha(root.themePrimary, 0.25) : root.themeSurface
+                                    border.width: 1
+                                    border.color: closeArea.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                                    antialiasing: true
+                                    scale: closeArea.pressed ? 0.92 : (closeArea.containsMouse ? 1.05 : 1.0)
+
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰅖"
+                                        color: closeArea.containsMouse ? root.themePrimary : root.themeTextMuted
+                                        font.pixelSize: 14
+                                        font.family: root.iconFontFamily
+                                    }
+
+                                    MouseArea {
+                                        id: closeArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.quitApp()
+                                    }
+                                }
                             }
 
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 112
-                                radius: Math.max(8, root.themeRounding - 6)
-                                color: Qt.rgba(0.02, 0.02, 0.03, 0.55)
+                                radius: Math.max(10, root.themeRounding - 6)
+                                color: root.themeSurface
                                 border.width: 1
-                                border.color: Qt.alpha(root.themePrimary, 0.28)
+                                border.color: Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 ColumnLayout {
@@ -674,7 +711,7 @@ Scope {
                                         horizontalAlignment: Text.AlignRight
                                         elide: Text.ElideLeft
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
 
                                         Behavior on color {
                                             ColorAnimation {
@@ -697,7 +734,7 @@ Scope {
                                         verticalAlignment: Text.AlignVCenter
                                         elide: Text.ElideLeft
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.85)
 
                                         Behavior on font.pixelSize {
                                             NumberAnimation {
@@ -768,7 +805,7 @@ Scope {
                             visible: opacity > 0
                             Layout.preferredWidth: 1
                             Layout.fillHeight: true
-                            color: Qt.alpha(root.themePrimary, 0.22)
+                            color: Qt.rgba(255, 255, 255, 0.12)
 
                             Behavior on opacity {
                                 NumberAnimation {
@@ -813,7 +850,7 @@ Scope {
                                     font.weight: Font.Bold
                                     font.family: root.fontFamily
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                     Layout.fillWidth: true
                                 }
 
@@ -821,12 +858,12 @@ Scope {
                                     visible: historyModel.count > 0
                                     width: clearRow.implicitWidth + 20
                                     height: 30
-                                    radius: 8
+                                    radius: 9
                                     color: trashArea.containsMouse
-                                           ? Qt.rgba(0.93, 0.26, 0.26, 0.35)
-                                           : Qt.rgba(0.04, 0.04, 0.06, 0.55)
+                                           ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
+                                           : root.themeSurface
                                     border.width: 1
-                                    border.color: trashArea.containsMouse ? "#ff6b6b" : Qt.rgba(1, 1, 1, 0.14)
+                                    border.color: trashArea.containsMouse ? "#ff6b6b" : Qt.rgba(255, 255, 255, 0.12)
                                     antialiasing: true
                                     scale: trashArea.pressed ? 0.95 : (trashArea.containsMouse ? 1.04 : 1.0)
 
@@ -872,7 +909,7 @@ Scope {
                                             font.weight: Font.Bold
                                             font.family: root.fontFamily
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.65)
                                             Behavior on color {
                                                 ColorAnimation {
                                                     duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
@@ -950,12 +987,12 @@ Scope {
                                         anchors.bottomMargin: 3
                                         implicitHeight: histCardLayout.implicitHeight + 22
 
-                                        radius: Math.max(8, root.themeRounding - 8)
+                                        radius: Math.max(10, root.themeRounding - 6)
                                         color: histItemArea.containsMouse
-                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.20, 0.72)
-                                               : Qt.rgba(0.03, 0.03, 0.05, 0.52)
+                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.16, 0.58)
+                                               : root.themeSurface
                                         border.width: 1
-                                        border.color: histItemArea.containsMouse ? Qt.alpha(root.themePrimary, 0.65) : Qt.rgba(1, 1, 1, 0.12)
+                                        border.color: histItemArea.containsMouse ? Qt.alpha(root.themePrimary, 0.65) : Qt.rgba(255, 255, 255, 0.12)
                                         antialiasing: true
 
                                         scale: histItemArea.pressed ? 0.97 : (histItemArea.containsMouse ? 1.015 : 1.0)
@@ -992,7 +1029,7 @@ Scope {
                                                 Layout.alignment: Qt.AlignVCenter
                                                 width: 34
                                                 height: 34
-                                                radius: 9
+                                                radius: 10
                                                 color: Qt.alpha(root.themePrimary, 0.16)
                                                 border.width: 1
                                                 border.color: Qt.alpha(root.themePrimary, 0.35)
@@ -1016,12 +1053,12 @@ Scope {
 
                                                     Text {
                                                         text: root.formatTimeAgo(model.time)
-                                                        color: Qt.alpha(root.themeTextMuted, 0.85)
+                                                        color: root.themeTextMuted
                                                         font.pixelSize: 10
                                                         font.weight: Font.Medium
                                                         font.family: root.fontFamily
                                                         style: Text.Raised
-                                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                                        styleColor: Qt.rgba(0, 0, 0, 0.65)
                                                     }
 
                                                     Item { Layout.fillWidth: true }
@@ -1035,7 +1072,7 @@ Scope {
                                                         horizontalAlignment: Text.AlignRight
                                                         elide: Text.ElideLeft
                                                         style: Text.Raised
-                                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                                        styleColor: Qt.rgba(0, 0, 0, 0.65)
                                                     }
                                                 }
 
@@ -1050,7 +1087,7 @@ Scope {
                                                     horizontalAlignment: Text.AlignRight
                                                     elide: Text.ElideLeft
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                 }
                                             }
                                         }
@@ -1084,15 +1121,15 @@ Scope {
                                         width: 54
                                         height: 54
                                         radius: 16
-                                        color: Qt.rgba(0.03, 0.03, 0.05, 0.5)
+                                        color: root.themeSurface
                                         border.width: 1
-                                        border.color: Qt.alpha(root.themePrimary, 0.25)
+                                        border.color: Qt.alpha(root.themePrimary, 0.35)
                                         antialiasing: true
                                         Text {
                                             anchors.centerIn: parent
                                             text: "󰋚"
                                             color: root.themePrimary
-                                            opacity: 0.65
+                                            opacity: 0.75
                                             font.pixelSize: 24
                                             font.family: root.iconFontFamily
                                         }
@@ -1108,7 +1145,7 @@ Scope {
                                             font.weight: Font.Bold
                                             font.family: root.fontFamily
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.8)
                                         }
                                         Text {
                                             Layout.alignment: Qt.AlignHCenter
@@ -1117,7 +1154,7 @@ Scope {
                                             font.pixelSize: 11
                                             font.family: root.fontFamily
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.5)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.65)
                                         }
                                     }
                                 }
@@ -1140,7 +1177,7 @@ Scope {
             Layout.minimumWidth: 68
             Layout.minimumHeight: 56
 
-            radius: Math.max(8, root.themeRounding - 8)
+            radius: Math.max(10, root.themeRounding - 8)
             antialiasing: true
 
             scale: btnArea.pressed ? 0.93 : (btnArea.containsMouse ? 1.04 : 1.0)
@@ -1158,29 +1195,29 @@ Scope {
                 }
                 if (btnCategory === "clear") {
                     return btnArea.containsMouse
-                           ? Qt.rgba(0.45, 0.10, 0.12, 0.80)
-                           : Qt.rgba(0.28, 0.06, 0.08, 0.70)
+                           ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
+                           : Qt.rgba(0.93, 0.26, 0.26, 0.18)
                 }
                 if (btnCategory === "op") {
                     return btnArea.containsMouse
-                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.35, 0.78)
-                           : root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.68)
+                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.28, 0.65)
+                           : root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.55)
                 }
                 if (btnCategory === "expert") {
                     return btnArea.containsMouse
-                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.72)
-                           : Qt.rgba(0.03, 0.03, 0.05, 0.62)
+                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.60)
+                           : root.themeSurface
                 }
                 return btnArea.containsMouse ? root.themeSurfaceHover : root.themeSurface
             }
 
             border.width: 1
             border.color: {
-                if (btnCategory === "equal") return Qt.rgba(1, 1, 1, 0.45)
-                if (btnCategory === "clear") return Qt.rgba(1.0, 0.42, 0.42, 0.55)
-                if (btnCategory === "op") return Qt.alpha(root.themePrimary, btnArea.containsMouse ? 0.75 : 0.45)
-                if (btnCategory === "expert") return Qt.alpha(root.themePrimary, btnArea.containsMouse ? 0.55 : 0.28)
-                return btnArea.containsMouse ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.12)
+                if (btnCategory === "equal") return Qt.rgba(255, 255, 255, 0.35)
+                if (btnCategory === "clear") return Qt.rgba(0.93, 0.26, 0.26, btnArea.containsMouse ? 0.65 : 0.38)
+                if (btnCategory === "op") return Qt.alpha(root.themePrimary, btnArea.containsMouse ? 0.65 : 0.35)
+                if (btnCategory === "expert") return Qt.alpha(root.themePrimary, btnArea.containsMouse ? 0.55 : 0.25)
+                return btnArea.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12)
             }
 
             Behavior on color {
@@ -1203,10 +1240,10 @@ Scope {
                 font.pixelSize: (btnCategory === "expert") ? 15 : 18
                 font.weight: (btnCategory === "equal" || btnCategory === "clear" || btnCategory === "num" || btnCategory === "op") ? Font.Bold : Font.DemiBold
                 style: btnCategory === "equal" ? Text.Normal : Text.Raised
-                styleColor: Qt.rgba(0, 0, 0, 0.65)
+                styleColor: Qt.rgba(0, 0, 0, 0.75)
                 color: {
-                    if (btnCategory === "equal") return "#141416"
-                    if (btnCategory === "clear") return "#ff7b7b"
+                    if (btnCategory === "equal") return "#0d0e11"
+                    if (btnCategory === "clear") return "#ff6b6b"
                     if (btnCategory === "op") return root.themePrimary
                     if (btnCategory === "expert") return Qt.lighter(root.themePrimary, 1.15)
                     return root.themeText

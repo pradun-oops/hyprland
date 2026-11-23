@@ -40,6 +40,7 @@ Scope {
 
     Shortcut {
         sequence: "Escape"
+        context: Qt.ApplicationShortcut
         onActivated: root.quitApp()
     }
 
@@ -71,16 +72,16 @@ Scope {
         }
     }
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.56)
-    property color themeSurfaceHover: Qt.rgba(0.10, 0.10, 0.14, 0.74)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
     property color themeBorder: "#ffb3af"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
     property color themePrimary: "#ffb3af"
 
     property var fullKeybindsList: [
@@ -168,8 +169,8 @@ Scope {
 
         { category: "Workspaces", keys: "SUPER + CTRL + J", desc: "Switch Next Workspace" },
         { category: "Workspaces", keys: "SUPER + CTRL + K", desc: "Switch Previous Workspace" },
-        { category: "Workspaces", keys: "SUPER + Mouse Scroll Up", desc: "Cycle Workspace Next" },
-        { category: "Workspaces", keys: "SUPER + Mouse Scroll Down", desc: "Cycle Workspace Prev" },
+        { category: "Workspaces", keys: "SUPER + Mouse Scroll Down", desc: "Cycle Workspace Next" },
+        { category: "Workspaces", keys: "SUPER + Mouse Scroll Up", desc: "Cycle Workspace Prev" },
         { category: "Workspaces", keys: "SUPER + S", desc: "Toggle Special Workspace ('super')" },
         { category: "Workspaces", keys: "SUPER + SHIFT + S", desc: "Move Window to Special Workspace" },
         { category: "Workspaces", keys: "SUPER + 1..0", desc: "Switch to Workspace 1-10" },
@@ -201,10 +202,6 @@ Scope {
                     let hex = "#" + match[1]
                     root.themeBorder = hex
                     root.themePrimary = hex
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
                 }
             } catch (e) {}
         }
@@ -335,9 +332,23 @@ Scope {
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: modelData.name === root.targetMonitorName
+            property bool isTargetMonitor: modelData && root.targetMonitorName !== "" && modelData.name === root.targetMonitorName
+            visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
-            visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
+            property int cardWidth: screen ? Math.min(860, screen.width - 48) : 860
+            property int cardHeight: screen ? Math.min(640, screen.height - 80) : 640
+
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    searchInput.forceActiveFocus()
+                }
+            }
+
+            onIsTargetMonitorChanged: {
+                if (isTargetMonitor) {
+                    searchInput.forceActiveFocus()
+                }
+            }
 
             WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "qs-keybinds"
@@ -346,29 +357,29 @@ Scope {
 
             Shortcut {
                 sequence: "Escape"
+                context: Qt.ApplicationShortcut
                 onActivated: root.quitApp()
             }
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
 
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
-            Rectangle {
+            Item {
                 id: mainCard
-                width: Math.min(860, parent.width - 48)
-                height: Math.min(640, parent.height - 80)
-                anchors.centerIn: parent
+                anchors.fill: parent
+                focus: isTargetMonitor
+                enabled: !root.isClosing
 
                 property bool shown: false
                 property bool settled: false
@@ -380,6 +391,13 @@ Scope {
                 Component.onCompleted: {
                     enterTriggerTimer.start()
                     settleTimer.start()
+                    if (isTargetMonitor) searchInput.forceActiveFocus()
+                }
+
+                Keys.onEscapePressed: (event) => {
+                    if (root.isClosing) return
+                    event.accepted = true
+                    root.quitApp()
                 }
 
                 Timer {
@@ -397,39 +415,25 @@ Scope {
                 }
 
                 opacity: panelVisible ? 1.0 : 0.0
-                enabled: !root.isClosing
+                scale: panelVisible ? 1.0 : 0.94
 
-                transform: [
-                    Scale {
-                        origin.x: mainCard.width / 2
-                        origin.y: mainCard.height / 2
-                        xScale: mainCard.panelVisible ? 1.0 : 0.94
-                        yScale: mainCard.panelVisible ? 1.0 : 0.94
+                transform: Translate {
+                    y: mainCard.panelVisible ? 0 : 12
 
-                        Behavior on xScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                        Behavior on yScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                    },
-                    Translate {
-                        y: mainCard.panelVisible ? 0 : 12
-
-                        Behavior on y {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
-                ]
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && mainCard.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -438,16 +442,28 @@ Scope {
                     }
                 }
 
-                radius: root.themeRounding
-                border.width: root.themeBorderSize
-                border.color: Qt.alpha(root.themePrimary, 0.42)
-                color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                antialiasing: true
-                clip: true
-
-                MouseArea {
+                Rectangle {
                     anchors.fill: parent
-                    onClicked: (mouse) => mouse.accepted = true
+                    radius: root.themeRounding
+                    border.width: root.themeBorderSize
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    antialiasing: true
+                    clip: true
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -479,7 +495,7 @@ Scope {
                             }
                             Behavior on radius {
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
@@ -516,7 +532,7 @@ Scope {
                                 font.weight: Font.Bold
                                 color: root.themeText
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                styleColor: Qt.rgba(0, 0, 0, 0.85)
                             }
 
                             Text {
@@ -526,7 +542,7 @@ Scope {
                                 font.weight: Font.Medium
                                 color: root.themeTextMuted
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
                             }
                         }
 
@@ -536,9 +552,9 @@ Scope {
                             Layout.preferredWidth: 280
                             Layout.preferredHeight: 38
                             radius: 10
-                            color: searchInput.activeFocus ? Qt.rgba(0.03, 0.03, 0.05, 0.72) : Qt.rgba(0.02, 0.02, 0.03, 0.58)
+                            color: searchInput.activeFocus ? Qt.rgba(0, 0, 0, 0.54) : root.themeSurface
                             border.width: searchInput.activeFocus ? 1.5 : 1
-                            border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.78) : Qt.rgba(1, 1, 1, 0.14)
+                            border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.65) : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
 
                             Behavior on border.color {
@@ -577,7 +593,7 @@ Scope {
                                     font.weight: Font.DemiBold
                                     color: root.themeText
                                     placeholderText: "Search shortcuts..."
-                                    placeholderTextColor: Qt.rgba(1.0, 1.0, 1.0, 0.38)
+                                    placeholderTextColor: Qt.rgba(255, 255, 255, 0.42)
                                     selectionColor: Qt.alpha(root.themePrimary, 0.35)
                                     selectedTextColor: root.themeText
                                     verticalAlignment: TextInput.AlignVCenter
@@ -619,7 +635,7 @@ Scope {
                                     width: 22
                                     height: 22
                                     radius: 6
-                                    color: clearSearchMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                                    color: clearSearchMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.16) : "transparent"
                                     visible: opacity > 0.01
                                     opacity: hasText ? 1.0 : 0.0
                                     scale: hasText ? (clearSearchMouse.pressed ? 0.90 : (clearSearchMouse.containsMouse ? 1.06 : 1.0)) : 0.75
@@ -659,6 +675,60 @@ Scope {
                                 }
                             }
                         }
+
+                        Rectangle {
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: closeBtnMouse.containsMouse ? 11 : 9
+                            color: closeBtnMouse.containsMouse
+                                   ? Qt.alpha(root.themePrimary, 0.25)
+                                   : root.themeSurface
+                            border.width: 1
+                            border.color: closeBtnMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+                            scale: closeBtnMouse.pressed ? 0.92 : (closeBtnMouse.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: root.iconFontFamily
+                                color: closeBtnMouse.containsMouse ? root.themePrimary : root.themeTextMuted
+                                font.pixelSize: 14
+                            }
+
+                            MouseArea {
+                                id: closeBtnMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.quitApp()
+                            }
+                        }
                     }
 
                     Item {
@@ -691,9 +761,9 @@ Scope {
                                 width: 54
                                 height: 54
                                 radius: 16
-                                color: Qt.rgba(0.02, 0.02, 0.03, 0.55)
+                                color: root.themeSurface
                                 border.width: 1
-                                border.color: Qt.alpha(root.themePrimary, 0.28)
+                                border.color: Qt.alpha(root.themePrimary, 0.35)
                                 antialiasing: true
 
                                 Text {
@@ -718,7 +788,7 @@ Scope {
                                     font.weight: Font.Bold
                                     color: root.themeText
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                 }
 
                                 Text {
@@ -728,7 +798,7 @@ Scope {
                                     font.pixelSize: 11
                                     color: root.themeTextMuted
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.70)
                                 }
                             }
                         }
@@ -828,14 +898,14 @@ Scope {
                                     anchors.rightMargin: 4
                                     anchors.topMargin: 1
                                     anchors.bottomMargin: 1
-                                    radius: 10
+                                    radius: Math.max(10, root.themeRounding - 6)
                                     color: delegateItem.isSelected
-                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.78)
+                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.62)
                                            : (rowMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface)
                                     border.width: 1
                                     border.color: delegateItem.isSelected
                                                   ? Qt.alpha(root.themePrimary, 0.65)
-                                                  : (rowMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(1, 1, 1, 0.08))
+                                                  : (rowMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12))
                                     antialiasing: true
                                     scale: rowMouse.pressed
                                            ? 0.985
@@ -875,7 +945,7 @@ Scope {
                                             Layout.fillWidth: true
                                             elide: Text.ElideRight
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
                                         }
 
                                         Row {
@@ -892,11 +962,11 @@ Scope {
                                                     radius: 6
                                                     color: isModifier
                                                            ? Qt.alpha(root.themePrimary, 0.18)
-                                                           : Qt.rgba(0.02, 0.02, 0.03, 0.72)
+                                                           : Qt.rgba(0, 0, 0, 0.52)
                                                     border.width: 1
                                                     border.color: isModifier
-                                                                  ? Qt.alpha(root.themePrimary, 0.55)
-                                                                  : Qt.rgba(1, 1, 1, 0.18)
+                                                                  ? Qt.alpha(root.themePrimary, 0.45)
+                                                                  : Qt.rgba(255, 255, 255, 0.14)
                                                     antialiasing: true
 
                                                     Text {
@@ -908,7 +978,7 @@ Scope {
                                                         font.weight: Font.Bold
                                                         color: parent.isModifier ? root.themePrimary : root.themeText
                                                         style: Text.Raised
-                                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                                        styleColor: Qt.rgba(0, 0, 0, 0.80)
                                                     }
                                                 }
                                             }
@@ -918,7 +988,7 @@ Scope {
                                             Layout.preferredHeight: 22
                                             Layout.preferredWidth: catText.implicitWidth + 14
                                             radius: 6
-                                            color: Qt.alpha(root.themePrimary, 0.14)
+                                            color: Qt.alpha(root.themePrimary, 0.16)
                                             border.width: 1
                                             border.color: Qt.alpha(root.themePrimary, 0.35)
                                             antialiasing: true
@@ -942,10 +1012,10 @@ Scope {
                     Rectangle {
                         Layout.fillWidth: true
                         height: 36
-                        color: Qt.rgba(0.02, 0.02, 0.03, 0.55)
-                        radius: 10
+                        color: root.themeSurface
+                        radius: Math.max(10, root.themeRounding - 6)
                         border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.10)
+                        border.color: Qt.rgba(255, 255, 255, 0.12)
                         antialiasing: true
 
                         RowLayout {
@@ -968,7 +1038,7 @@ Scope {
                                 font.weight: Font.Bold
                                 color: root.themeTextMuted
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
                             }
 
                             Item { Layout.fillWidth: true }
@@ -1002,7 +1072,7 @@ Scope {
                                     font.weight: Font.Bold
                                     color: root.themeTextMuted
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
                                 }
                             }
                         }

@@ -49,4 +49,6 @@ apply_blur({
     "qs-wellbeing",
     "qs-daily-planner",
     "qs-rgbcontrol-modal",
+    "qs-depth-clock",
+    "qs-circle-search",
 }, 0.05)

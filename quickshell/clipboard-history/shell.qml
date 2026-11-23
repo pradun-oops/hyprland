@@ -32,18 +32,18 @@ Scope {
         property var exitEasing: Easing.OutQuint
     }
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.58)
-    property color themeSurfaceHover: Qt.rgba(0.10, 0.10, 0.14, 0.74)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
 
     property string searchQuery: ""
     property int selectedIndex: 0
@@ -107,12 +107,9 @@ Scope {
                 let content = text()
                 let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
                 if (match && match[1]) {
-                    root.themeBorder = "#" + match[1]
-                    root.themePrimary = "#" + match[1]
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
+                    let hex = "#" + match[1]
+                    root.themeBorder = hex
+                    root.themePrimary = hex
                 }
             } catch (e) {}
         }
@@ -291,6 +288,9 @@ Scope {
             property bool isTargetMonitor: modelData && modelData.name ? (modelData.name === root.targetMonitorName) : false
             visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
+            property int cardWidth: 470
+            property int cardHeight: 660
+
             onVisibleChanged: {
                 if (visible && isTargetMonitor) {
                     searchInput.forceActiveFocus()
@@ -316,27 +316,49 @@ Scope {
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
+
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
             Item {
-                id: dragContainer
-                width: 470
-                height: 660
-                x: (win.width - width) / 2
-                y: (win.height - height) / 2
-
-                visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
+                id: container
+                anchors.fill: parent
                 focus: isTargetMonitor
+
+                property bool shown: false
+                property bool settled: false
+                property bool panelVisible: shown && !root.isClosing
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
+
+                Component.onCompleted: {
+                    enterTriggerTimer.start()
+                    settleTimer.start()
+                    if (win.isTargetMonitor) searchInput.forceActiveFocus()
+                }
+
+                Timer {
+                    id: enterTriggerTimer
+                    interval: 16
+                    repeat: false
+                    onTriggered: container.shown = true
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 60
+                    repeat: false
+                    onTriggered: container.settled = true
+                }
 
                 Keys.onEscapePressed: (event) => {
                     if (root.isClosing) return
@@ -369,98 +391,43 @@ Scope {
                     }
                 }
 
-                DragHandler {
-                    target: dragContainer
-                    enabled: !root.isClosing
-                    cursorShape: Qt.ClosedHandCursor
+                opacity: panelVisible ? 1.0 : 0.0
+                scale: panelVisible ? 1.0 : 0.94
+                enabled: !root.isClosing
+
+                transform: Translate {
+                    y: container.panelVisible ? 0 : 12
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
+                        }
+                    }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: (mouse) => {
-                        mouse.accepted = true
-                        searchInput.forceActiveFocus()
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
                     }
                 }
 
                 Rectangle {
-                    id: container
                     anchors.fill: parent
                     radius: root.themeRounding
                     color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                     border.width: root.themeBorderSize
-                    border.color: Qt.alpha(root.themePrimary, 0.40)
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
                     antialiasing: true
                     clip: true
-
-                    property bool shown: false
-                    property bool settled: false
-                    property bool panelVisible: shown && !root.isClosing
-
-                    layer.enabled: root.animEnabled && !settled && !root.isClosing
-                    layer.smooth: true
-
-                    Component.onCompleted: {
-                        enterTriggerTimer.start()
-                        settleTimer.start()
-                        if (win.isTargetMonitor) searchInput.forceActiveFocus()
-                    }
-
-                    Timer {
-                        id: enterTriggerTimer
-                        interval: 16
-                        repeat: false
-                        onTriggered: container.shown = true
-                    }
-
-                    Timer {
-                        id: settleTimer
-                        interval: animStyle.enterDuration + 60
-                        repeat: false
-                        onTriggered: container.settled = true
-                    }
-
-                    opacity: panelVisible ? 1.0 : 0.0
-                    enabled: !root.isClosing
-
-                    transform: [
-                        Scale {
-                            origin.x: container.width / 2
-                            origin.y: container.height / 2
-                            xScale: container.panelVisible ? 1.0 : 0.94
-                            yScale: container.panelVisible ? 1.0 : 0.94
-
-                            Behavior on xScale {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                            Behavior on yScale {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                        },
-                        Translate {
-                            y: container.panelVisible ? 0 : 12
-
-                            Behavior on y {
-                                NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.enterDuration : 0
-                                    easing.type: animStyle.expoEasing
-                                }
-                            }
-                        }
-                    ]
-
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: (root.animEnabled && !root.isClosing && container.panelVisible) ? animStyle.fadeDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                    }
 
                     Behavior on color {
                         ColorAnimation {
@@ -475,194 +442,134 @@ Scope {
                             easing.type: animStyle.smoothEasing
                         }
                     }
+                }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 14
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 20
+                    spacing: 14
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: 12
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 12
 
-                            Rectangle {
-                                Layout.preferredWidth: 40
-                                Layout.preferredHeight: 40
-                                radius: 11
-                                color: Qt.alpha(root.themePrimary, 0.16)
-                                border.width: 1
-                                border.color: Qt.alpha(root.themePrimary, 0.35)
-                                antialiasing: true
+                        Rectangle {
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            radius: 11
+                            color: Qt.alpha(root.themePrimary, 0.16)
+                            border.width: 1
+                            border.color: Qt.alpha(root.themePrimary, 0.35)
+                            antialiasing: true
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "󰅍"
-                                    font.family: root.iconFontFamily
-                                    color: root.themePrimary
-                                    font.pixelSize: 18
-                                }
-                            }
-
-                            ColumnLayout {
-                                spacing: 2
-                                Layout.alignment: Qt.AlignVCenter
-
-                                RowLayout {
-                                    spacing: 8
-
-                                    Text {
-                                        text: "Clipboard"
-                                        color: root.themeText
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 17
-                                        font.weight: Font.Bold
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.7)
-                                    }
-
-                                    Rectangle {
-                                        opacity: clipboardModel.count > 0 ? 1.0 : 0.0
-                                        visible: opacity > 0
-                                        Layout.preferredWidth: badgeText.implicitWidth + 14
-                                        Layout.preferredHeight: 20
-                                        radius: 6
-                                        color: Qt.alpha(root.themePrimary, 0.18)
-                                        border.width: 1
-                                        border.color: Qt.alpha(root.themePrimary, 0.4)
-                                        antialiasing: true
-
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-
-                                        Behavior on Layout.preferredWidth {
-                                            NumberAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                                                easing.type: animStyle.expoEasing
-                                            }
-                                        }
-
-                                        Text {
-                                            id: badgeText
-                                            anchors.centerIn: parent
-                                            text: clipboardModel.count.toString()
-                                            color: root.themePrimary
-                                            font.family: root.fontFamily
-                                            font.pixelSize: 11
-                                            font.weight: Font.Bold
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: "Click or press Enter to copy"
-                                    color: root.themeTextMuted
-                                    font.family: root.fontFamily
-                                    font.pixelSize: 11
-                                    font.weight: Font.Medium
-                                    style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            Rectangle {
-                                visible: root.allItems.length > 0
-                                Layout.preferredWidth: clearRow.implicitWidth + 20
-                                Layout.preferredHeight: 34
-                                radius: clearBtnArea.containsMouse ? 11 : 9
-                                color: clearBtnArea.containsMouse
-                                       ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
-                                       : root.themeSurface
-                                border.width: 1
-                                border.color: clearBtnArea.containsMouse ? "#ff6b6b" : Qt.rgba(1, 1, 1, 0.14)
-                                antialiasing: true
-                                scale: clearBtnArea.pressed ? 0.95 : (clearBtnArea.containsMouse ? 1.04 : 1.0)
-
-                                Behavior on scale {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                                Behavior on radius {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                                Behavior on border.color {
-                                    ColorAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-
-                                RowLayout {
-                                    id: clearRow
-                                    anchors.centerIn: parent
-                                    spacing: 6
-
-                                    Text {
-                                        text: "󰆴"
-                                        font.family: root.iconFontFamily
-                                        color: clearBtnArea.containsMouse ? "#ff6b6b" : root.themeTextMuted
-                                        font.pixelSize: 13
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: "Clear All"
-                                        color: clearBtnArea.containsMouse ? "#ff6b6b" : root.themeText
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 11
-                                        font.weight: Font.Bold
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: clearBtnArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.clearAllClipboard()
-                                }
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅍"
+                                font.family: root.iconFontFamily
+                                color: root.themePrimary
+                                font.pixelSize: 18
                             }
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 40
-                            radius: 10
-                            color: Qt.rgba(0.02, 0.02, 0.03, 0.58)
-                            border.width: searchInput.activeFocus ? 1.5 : 1
-                            border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.7) : Qt.rgba(1, 1, 1, 0.14)
-                            antialiasing: true
+                        ColumnLayout {
+                            spacing: 2
+                            Layout.alignment: Qt.AlignVCenter
 
+                            RowLayout {
+                                spacing: 8
+
+                                Text {
+                                    text: "Clipboard"
+                                    color: root.themeText
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 17
+                                    font.weight: Font.Bold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                }
+
+                                Rectangle {
+                                    opacity: clipboardModel.count > 0 ? 1.0 : 0.0
+                                    visible: opacity > 0
+                                    Layout.preferredWidth: badgeText.implicitWidth + 14
+                                    Layout.preferredHeight: 20
+                                    radius: 6
+                                    color: Qt.alpha(root.themePrimary, 0.18)
+                                    border.width: 1
+                                    border.color: Qt.alpha(root.themePrimary, 0.4)
+                                    antialiasing: true
+
+                                    Behavior on opacity {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+
+                                    Behavior on Layout.preferredWidth {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                            easing.type: animStyle.expoEasing
+                                        }
+                                    }
+
+                                    Text {
+                                        id: badgeText
+                                        anchors.centerIn: parent
+                                        text: clipboardModel.count.toString()
+                                        color: root.themePrimary
+                                        font.family: root.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Click or press Enter to copy"
+                                color: root.themeTextMuted
+                                font.family: root.fontFamily
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            visible: root.allItems.length > 0
+                            Layout.preferredWidth: clearRow.implicitWidth + 20
+                            Layout.preferredHeight: 34
+                            radius: clearBtnArea.containsMouse ? 11 : 9
+                            color: clearBtnArea.containsMouse
+                                   ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
+                                   : root.themeSurface
+                            border.width: 1
+                            border.color: clearBtnArea.containsMouse ? "#ff6b6b" : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+                            scale: clearBtnArea.pressed ? 0.95 : (clearBtnArea.containsMouse ? 1.04 : 1.0)
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
                             Behavior on border.color {
                                 ColorAnimation {
                                     duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
@@ -671,16 +578,15 @@ Scope {
                             }
 
                             RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                spacing: 8
+                                id: clearRow
+                                anchors.centerIn: parent
+                                spacing: 6
 
                                 Text {
-                                    text: "󰍉"
+                                    text: "󰆴"
                                     font.family: root.iconFontFamily
-                                    color: searchInput.activeFocus ? root.themePrimary : root.themeTextMuted
-                                    font.pixelSize: 15
+                                    color: clearBtnArea.containsMouse ? "#ff6b6b" : root.themeTextMuted
+                                    font.pixelSize: 13
                                     Behavior on color {
                                         ColorAnimation {
                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
@@ -689,86 +595,406 @@ Scope {
                                     }
                                 }
 
-                                TextInput {
-                                    id: searchInput
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    verticalAlignment: Text.AlignVCenter
-                                    color: root.themeText
+                                Text {
+                                    text: "Clear All"
+                                    color: clearBtnArea.containsMouse ? "#ff6b6b" : root.themeText
                                     font.family: root.fontFamily
-                                    font.pixelSize: 13
-                                    selectionColor: Qt.alpha(root.themePrimary, 0.35)
-                                    selectedTextColor: root.themeText
-                                    clip: true
-
-                                    Text {
-                                        text: "Search clipboard history..."
-                                        color: Qt.rgba(1, 1, 1, 0.38)
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 12
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        opacity: !searchInput.text ? 1.0 : 0.0
-                                        visible: opacity > 0
-                                        Behavior on opacity {
-                                            NumberAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-                                    }
-
-                                    onTextChanged: {
-                                        root.searchQuery = text
-                                        root.applyFilter()
-                                    }
-
-                                    Keys.onEscapePressed: (event) => {
-                                        if (root.isClosing) return
-                                        event.accepted = true
-                                        root.quitApp()
-                                    }
-
-                                    Keys.onPressed: (event) => {
-                                        if (root.isClosing) return
-                                        if (event.key === Qt.Key_Escape) {
-                                            event.accepted = true
-                                            root.quitApp()
-                                        } else if (event.key === Qt.Key_Down) {
-                                            if (clipboardModel.count > 0) {
-                                                root.selectedIndex = Math.min(clipboardModel.count - 1, root.selectedIndex + 1)
-                                                clipList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
-                                            }
-                                            event.accepted = true
-                                        } else if (event.key === Qt.Key_Up) {
-                                            if (clipboardModel.count > 0) {
-                                                root.selectedIndex = Math.max(0, root.selectedIndex - 1)
-                                                clipList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
-                                            }
-                                            event.accepted = true
-                                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                                            if (root.selectedIndex >= 0 && root.selectedIndex < clipboardModel.count) {
-                                                root.copyItem(clipboardModel.get(root.selectedIndex).raw)
-                                            }
-                                            event.accepted = true
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
                                 }
+                            }
 
-                                Rectangle {
-                                    opacity: searchInput.text !== "" ? 1.0 : 0.0
+                            MouseArea {
+                                id: clearBtnArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.clearAllClipboard()
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            radius: closeBtnArea.containsMouse ? 11 : 9
+                            color: closeBtnArea.containsMouse
+                                   ? Qt.alpha(root.themePrimary, 0.25)
+                                   : root.themeSurface
+                            border.width: 1
+                            border.color: closeBtnArea.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+                            scale: closeBtnArea.pressed ? 0.92 : (closeBtnArea.containsMouse ? 1.05 : 1.0)
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: root.iconFontFamily
+                                color: closeBtnArea.containsMouse ? root.themePrimary : root.themeTextMuted
+                                font.pixelSize: 14
+                            }
+
+                            MouseArea {
+                                id: closeBtnArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.quitApp()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 40
+                        radius: Math.max(10, root.themeRounding - 10)
+                        color: root.themeSurface
+                        border.width: searchInput.activeFocus ? 1.5 : 1
+                        border.color: searchInput.activeFocus ? Qt.alpha(root.themePrimary, 0.65) : Qt.rgba(255, 255, 255, 0.12)
+                        antialiasing: true
+
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 8
+
+                            Text {
+                                text: "󰍉"
+                                font.family: root.iconFontFamily
+                                color: searchInput.activeFocus ? root.themePrimary : root.themeTextMuted
+                                font.pixelSize: 15
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                            }
+
+                            TextInput {
+                                id: searchInput
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                verticalAlignment: Text.AlignVCenter
+                                color: root.themeText
+                                font.family: root.fontFamily
+                                font.pixelSize: 13
+                                selectionColor: Qt.alpha(root.themePrimary, 0.35)
+                                selectedTextColor: root.themeText
+                                clip: true
+
+                                Text {
+                                    text: "Search clipboard history..."
+                                    color: Qt.rgba(255, 255, 255, 0.42)
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    opacity: !searchInput.text ? 1.0 : 0.0
                                     visible: opacity > 0
-                                    width: 22
-                                    height: 22
-                                    radius: 6
-                                    color: clearSearchMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
-                                    scale: clearSearchMouse.pressed ? 0.90 : (clearSearchMouse.containsMouse ? 1.08 : 1.0)
-
                                     Behavior on opacity {
                                         NumberAnimation {
                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
+                                }
+
+                                onTextChanged: {
+                                    root.searchQuery = text
+                                    root.applyFilter()
+                                }
+
+                                Keys.onEscapePressed: (event) => {
+                                    if (root.isClosing) return
+                                    event.accepted = true
+                                    root.quitApp()
+                                }
+
+                                Keys.onPressed: (event) => {
+                                    if (root.isClosing) return
+                                    if (event.key === Qt.Key_Escape) {
+                                        event.accepted = true
+                                        root.quitApp()
+                                    } else if (event.key === Qt.Key_Down) {
+                                        if (clipboardModel.count > 0) {
+                                            root.selectedIndex = Math.min(clipboardModel.count - 1, root.selectedIndex + 1)
+                                            clipList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                                        }
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Up) {
+                                        if (clipboardModel.count > 0) {
+                                            root.selectedIndex = Math.max(0, root.selectedIndex - 1)
+                                            clipList.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+                                        }
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        if (root.selectedIndex >= 0 && root.selectedIndex < clipboardModel.count) {
+                                            root.copyItem(clipboardModel.get(root.selectedIndex).raw)
+                                        }
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                opacity: searchInput.text !== "" ? 1.0 : 0.0
+                                visible: opacity > 0
+                                width: 22
+                                height: 22
+                                radius: 6
+                                color: clearSearchMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.16) : "transparent"
+                                scale: clearSearchMouse.pressed ? 0.90 : (clearSearchMouse.containsMouse ? 1.08 : 1.0)
+
+                                Behavior on opacity {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                                Behavior on scale {
+                                    NumberAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅖"
+                                    font.family: root.iconFontFamily
+                                    color: clearSearchMouse.containsMouse ? root.themeText : root.themeTextMuted
+                                    font.pixelSize: 12
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: clearSearchMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        searchInput.text = ""
+                                        searchInput.forceActiveFocus()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            opacity: clipboardModel.count === 0 ? 1.0 : 0.0
+                            visible: opacity > 0
+                            spacing: 12
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                width: 54
+                                height: 54
+                                radius: 16
+                                color: root.themeSurface
+                                border.width: 1
+                                border.color: Qt.alpha(root.themePrimary, 0.35)
+                                antialiasing: true
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅢"
+                                    font.family: root.iconFontFamily
+                                    color: root.themePrimary
+                                    opacity: 0.75
+                                    font.pixelSize: 24
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 3
+                                Layout.alignment: Qt.AlignHCenter
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: root.searchQuery !== "" ? "No Matching Items" : "Clipboard Empty"
+                                    color: root.themeText
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.8)
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: root.searchQuery !== "" ? "Try a different search term" : "Copied items will appear here"
+                                    color: root.themeTextMuted
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 11
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                }
+                            }
+                        }
+
+                        ListView {
+                            id: clipList
+                            anchors.fill: parent
+                            opacity: clipboardModel.count > 0 ? 1.0 : 0.0
+                            visible: opacity > 0
+                            model: clipboardModel
+                            spacing: 2
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            ScrollBar.vertical: ScrollBar {
+                                id: vbar
+                                visible: clipboardModel.count > 0 && vbar.size < 1.0
+                                active: clipList.moving || clipList.flicking || hovered
+                                policy: ScrollBar.AsNeeded
+                                contentItem: Rectangle {
+                                    implicitWidth: 4
+                                    radius: 2
+                                    color: vbar.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.35)
+                                }
+                            }
+
+                            add: Transition {
+                                ParallelAnimation {
+                                    NumberAnimation {
+                                        property: "opacity"
+                                        from: 0.0
+                                        to: 1.0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                    NumberAnimation {
+                                        property: "scale"
+                                        from: 0.96
+                                        to: 1.0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                        easing.type: animStyle.expoEasing
+                                    }
+                                }
+                            }
+
+                            remove: Transition {
+                                ParallelAnimation {
+                                    NumberAnimation {
+                                        property: "opacity"
+                                        to: 0.0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                    NumberAnimation {
+                                        property: "scale"
+                                        to: 0.96
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                            }
+
+                            displaced: Transition {
+                                NumberAnimation {
+                                    properties: "x,y"
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    easing.type: animStyle.expoEasing
+                                }
+                            }
+
+                            delegate: Item {
+                                id: delegateRoot
+                                width: clipList.width
+                                height: 74
+
+                                property bool isHighlighted: cardArea.containsMouse || (index === root.selectedIndex)
+
+                                Rectangle {
+                                    id: card
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 4
+                                    anchors.rightMargin: vbar.visible ? 12 : 4
+                                    anchors.topMargin: 3
+                                    anchors.bottomMargin: 3
+                                    radius: Math.max(10, root.themeRounding - 6)
+                                    color: delegateRoot.isHighlighted
+                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.16, 0.58)
+                                           : root.themeSurface
+                                    border.width: 1
+                                    border.color: delegateRoot.isHighlighted
+                                                  ? Qt.alpha(root.themePrimary, 0.65)
+                                                  : Qt.rgba(255, 255, 255, 0.12)
+                                    antialiasing: true
+
+                                    scale: cardArea.pressed ? 0.98 : (delegateRoot.isHighlighted ? 1.012 : 1.0)
+
                                     Behavior on scale {
                                         NumberAnimation {
                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
@@ -777,436 +1003,231 @@ Scope {
                                     }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰅖"
-                                        font.family: root.iconFontFamily
-                                        color: clearSearchMouse.containsMouse ? root.themeText : root.themeTextMuted
-                                        font.pixelSize: 12
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
 
                                     MouseArea {
-                                        id: clearSearchMouse
+                                        id: cardArea
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            searchInput.text = ""
-                                            searchInput.forceActiveFocus()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            ColumnLayout {
-                                anchors.centerIn: parent
-                                opacity: clipboardModel.count === 0 ? 1.0 : 0.0
-                                visible: opacity > 0
-                                spacing: 12
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    width: 54
-                                    height: 54
-                                    radius: 16
-                                    color: Qt.rgba(0.02, 0.02, 0.03, 0.5)
-                                    border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, 0.25)
-                                    antialiasing: true
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰅢"
-                                        font.family: root.iconFontFamily
-                                        color: root.themePrimary
-                                        opacity: 0.65
-                                        font.pixelSize: 24
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    spacing: 3
-                                    Layout.alignment: Qt.AlignHCenter
-
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: root.searchQuery !== "" ? "No Matching Items" : "Clipboard Empty"
-                                        color: root.themeText
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 14
-                                        font.weight: Font.Bold
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                        onEntered: root.selectedIndex = index
+                                        onClicked: root.copyItem(model.raw)
                                     }
 
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: root.searchQuery !== "" ? "Try a different search term" : "Copied items will appear here"
-                                        color: root.themeTextMuted
-                                        font.family: root.fontFamily
-                                        font.pixelSize: 11
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.5)
-                                    }
-                                }
-                            }
-
-                            ListView {
-                                id: clipList
-                                anchors.fill: parent
-                                opacity: clipboardModel.count > 0 ? 1.0 : 0.0
-                                visible: opacity > 0
-                                model: clipboardModel
-                                spacing: 2
-                                clip: true
-                                boundsBehavior: Flickable.StopAtBounds
-
-                                Behavior on opacity {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-
-                                ScrollBar.vertical: ScrollBar {
-                                    id: vbar
-                                    visible: clipboardModel.count > 0 && vbar.size < 1.0
-                                    active: clipList.moving || clipList.flicking || hovered
-                                    policy: ScrollBar.AsNeeded
-                                    contentItem: Rectangle {
-                                        implicitWidth: 4
-                                        radius: 2
-                                        color: vbar.pressed ? root.themePrimary : Qt.alpha(root.themeTextMuted, 0.35)
-                                    }
-                                }
-
-                                add: Transition {
-                                    ParallelAnimation {
-                                        NumberAnimation {
-                                            property: "opacity"
-                                            from: 0.0
-                                            to: 1.0
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                        NumberAnimation {
-                                            property: "scale"
-                                            from: 0.96
-                                            to: 1.0
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                                            easing.type: animStyle.expoEasing
-                                        }
-                                    }
-                                }
-
-                                remove: Transition {
-                                    ParallelAnimation {
-                                        NumberAnimation {
-                                            property: "opacity"
-                                            to: 0.0
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                        NumberAnimation {
-                                            property: "scale"
-                                            to: 0.96
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                }
-
-                                displaced: Transition {
-                                    NumberAnimation {
-                                        properties: "x,y"
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-
-                                delegate: Item {
-                                    id: delegateRoot
-                                    width: clipList.width
-                                    height: 74
-
-                                    property bool isHighlighted: cardArea.containsMouse || (index === root.selectedIndex)
-
-                                    Rectangle {
-                                        id: card
+                                    RowLayout {
                                         anchors.fill: parent
-                                        anchors.leftMargin: 4
-                                        anchors.rightMargin: vbar.visible ? 12 : 4
-                                        anchors.topMargin: 3
-                                        anchors.bottomMargin: 3
-                                        radius: Math.max(8, root.themeRounding - 8)
-                                        color: delegateRoot.isHighlighted
-                                               ? root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.72)
-                                               : root.themeSurface
-                                        border.width: 1
-                                        border.color: delegateRoot.isHighlighted
-                                                      ? Qt.alpha(root.themePrimary, 0.65)
-                                                      : Qt.rgba(1, 1, 1, 0.12)
-                                        antialiasing: true
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
+                                        spacing: 12
 
-                                        scale: cardArea.pressed ? 0.98 : (delegateRoot.isHighlighted ? 1.012 : 1.0)
+                                        Rectangle {
+                                            Layout.alignment: Qt.AlignVCenter
+                                            Layout.preferredWidth: 40
+                                            Layout.preferredHeight: 40
+                                            radius: 10
+                                            color: model.isImage
+                                                   ? Qt.rgba(0.96, 0.62, 0.04, 0.18)
+                                                   : Qt.alpha(root.themePrimary, 0.16)
+                                            border.width: 1
+                                            border.color: model.isImage
+                                                          ? Qt.rgba(0.96, 0.62, 0.04, 0.45)
+                                                          : Qt.alpha(root.themePrimary, 0.35)
+                                            antialiasing: true
 
-                                        Behavior on scale {
-                                            NumberAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-                                        Behavior on color {
-                                            ColorAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                easing.type: animStyle.smoothEasing
-                                            }
-                                        }
-                                        Behavior on border.color {
-                                            ColorAnimation {
-                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                easing.type: animStyle.smoothEasing
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: model.isImage ? "󰋩" : "󰈙"
+                                                font.family: root.iconFontFamily
+                                                color: model.isImage ? "#f59e0b" : root.themePrimary
+                                                font.pixelSize: 18
                                             }
                                         }
 
-                                        MouseArea {
-                                            id: cardArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onEntered: root.selectedIndex = index
-                                            onClicked: root.copyItem(model.raw)
-                                        }
-
-                                        RowLayout {
-                                            anchors.fill: parent
-                                            anchors.leftMargin: 12
-                                            anchors.rightMargin: 12
-                                            spacing: 12
-
-                                            Rectangle {
-                                                Layout.alignment: Qt.AlignVCenter
-                                                Layout.preferredWidth: 40
-                                                Layout.preferredHeight: 40
-                                                radius: 10
-                                                color: model.isImage
-                                                       ? Qt.rgba(0.96, 0.62, 0.04, 0.18)
-                                                       : Qt.alpha(root.themePrimary, 0.16)
-                                                border.width: 1
-                                                border.color: model.isImage
-                                                              ? Qt.rgba(0.96, 0.62, 0.04, 0.45)
-                                                              : Qt.alpha(root.themePrimary, 0.35)
-                                                antialiasing: true
-
-                                                Text {
-                                                    anchors.centerIn: parent
-                                                    text: model.isImage ? "󰋩" : "󰈙"
-                                                    font.family: root.iconFontFamily
-                                                    color: model.isImage ? "#f59e0b" : root.themePrimary
-                                                    font.pixelSize: 18
-                                                }
-                                            }
-
-                                            ColumnLayout {
-                                                Layout.fillWidth: true
-                                                Layout.alignment: Qt.AlignVCenter
-                                                spacing: 3
-
-                                                RowLayout {
-                                                    spacing: 6
-                                                    Layout.alignment: Qt.AlignVCenter
-
-                                                    Text {
-                                                        text: model.isImage ? "IMAGE" : "TEXT"
-                                                        color: model.isImage ? "#f59e0b" : root.themePrimary
-                                                        font.family: root.fontFamily
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.Bold
-                                                        style: Text.Raised
-                                                        styleColor: Qt.rgba(0, 0, 0, 0.65)
-                                                    }
-
-                                                    Text {
-                                                        text: "•"
-                                                        color: root.themeTextMuted
-                                                        font.family: root.fontFamily
-                                                        font.pixelSize: 10
-                                                    }
-
-                                                    Text {
-                                                        text: model.meta
-                                                        color: root.themeTextMuted
-                                                        font.family: root.fontFamily
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.Medium
-                                                        style: Text.Raised
-                                                        styleColor: Qt.rgba(0, 0, 0, 0.6)
-                                                    }
-                                                }
-
-                                                Text {
-                                                    text: model.content
-                                                    color: root.themeText
-                                                    font.family: root.fontFamily
-                                                    font.pixelSize: 12
-                                                    font.weight: Font.Bold
-                                                    Layout.fillWidth: true
-                                                    elide: Text.ElideRight
-                                                    maximumLineCount: 1
-                                                    style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
-                                                }
-                                            }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.alignment: Qt.AlignVCenter
+                                            spacing: 3
 
                                             RowLayout {
                                                 spacing: 6
                                                 Layout.alignment: Qt.AlignVCenter
 
-                                                Rectangle {
-                                                    Layout.preferredWidth: 32
-                                                    Layout.preferredHeight: 32
-                                                    radius: copyBtnMouse.containsMouse ? 10 : 8
-                                                    color: copyBtnMouse.containsMouse
-                                                           ? Qt.alpha(root.themePrimary, 0.25)
-                                                           : Qt.rgba(0.02, 0.02, 0.03, 0.45)
-                                                    border.width: 1
-                                                    border.color: copyBtnMouse.containsMouse
-                                                                  ? root.themePrimary
-                                                                  : Qt.rgba(1, 1, 1, 0.12)
-                                                    antialiasing: true
-                                                    scale: copyBtnMouse.pressed ? 0.90 : (copyBtnMouse.containsMouse ? 1.06 : 1.0)
+                                                Text {
+                                                    text: model.isImage ? "IMAGE" : "TEXT"
+                                                    color: model.isImage ? "#f59e0b" : root.themePrimary
+                                                    font.family: root.fontFamily
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Bold
+                                                    style: Text.Raised
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                                }
 
-                                                    Behavior on scale {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on radius {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on border.color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
+                                                Text {
+                                                    text: "•"
+                                                    color: root.themeTextMuted
+                                                    font.family: root.fontFamily
+                                                    font.pixelSize: 10
+                                                }
 
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "󰆏"
-                                                        font.family: root.iconFontFamily
-                                                        color: copyBtnMouse.containsMouse ? root.themePrimary : root.themeTextMuted
-                                                        font.pixelSize: 14
-                                                        Behavior on color {
-                                                            ColorAnimation {
-                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                                easing.type: animStyle.smoothEasing
-                                                            }
-                                                        }
-                                                    }
+                                                Text {
+                                                    text: model.meta
+                                                    color: root.themeTextMuted
+                                                    font.family: root.fontFamily
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Medium
+                                                    style: Text.Raised
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                                }
+                                            }
 
-                                                    MouseArea {
-                                                        id: copyBtnMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: root.copyItem(model.raw)
+                                            Text {
+                                                text: model.content
+                                                color: root.themeText
+                                                font.family: root.fontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.Bold
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                                style: Text.Raised
+                                                styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            spacing: 6
+                                            Layout.alignment: Qt.AlignVCenter
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 32
+                                                Layout.preferredHeight: 32
+                                                radius: copyBtnMouse.containsMouse ? 10 : 8
+                                                color: copyBtnMouse.containsMouse
+                                                       ? Qt.alpha(root.themePrimary, 0.25)
+                                                       : Qt.rgba(0, 0, 0, 0.45)
+                                                border.width: 1
+                                                border.color: copyBtnMouse.containsMouse
+                                                              ? root.themePrimary
+                                                              : Qt.rgba(255, 255, 255, 0.12)
+                                                antialiasing: true
+                                                scale: copyBtnMouse.pressed ? 0.90 : (copyBtnMouse.containsMouse ? 1.06 : 1.0)
+
+                                                Behavior on scale {
+                                                    NumberAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on radius {
+                                                    NumberAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on border.color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                        easing.type: animStyle.smoothEasing
                                                     }
                                                 }
 
-                                                Rectangle {
-                                                    Layout.preferredWidth: 32
-                                                    Layout.preferredHeight: 32
-                                                    radius: delBtnMouse.containsMouse ? 10 : 8
-                                                    color: delBtnMouse.containsMouse
-                                                           ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
-                                                           : Qt.rgba(0.02, 0.02, 0.03, 0.45)
-                                                    border.width: 1
-                                                    border.color: delBtnMouse.containsMouse
-                                                                  ? "#ff6b6b"
-                                                                  : Qt.rgba(1, 1, 1, 0.12)
-                                                    antialiasing: true
-                                                    scale: delBtnMouse.pressed ? 0.90 : (delBtnMouse.containsMouse ? 1.06 : 1.0)
-
-                                                    Behavior on scale {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on radius {
-                                                        NumberAnimation {
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "󰆏"
+                                                    font.family: root.iconFontFamily
+                                                    color: copyBtnMouse.containsMouse ? root.themePrimary : root.themeTextMuted
+                                                    font.pixelSize: 14
+                                                    Behavior on color {
+                                                        ColorAnimation {
                                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
                                                             easing.type: animStyle.smoothEasing
                                                         }
                                                     }
+                                                }
+
+                                                MouseArea {
+                                                    id: copyBtnMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: root.copyItem(model.raw)
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 32
+                                                Layout.preferredHeight: 32
+                                                radius: delBtnMouse.containsMouse ? 10 : 8
+                                                color: delBtnMouse.containsMouse
+                                                       ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
+                                                       : Qt.rgba(0, 0, 0, 0.45)
+                                                border.width: 1
+                                                border.color: delBtnMouse.containsMouse
+                                                              ? "#ff6b6b"
+                                                              : Qt.rgba(255, 255, 255, 0.12)
+                                                antialiasing: true
+                                                scale: delBtnMouse.pressed ? 0.90 : (delBtnMouse.containsMouse ? 1.06 : 1.0)
+
+                                                Behavior on scale {
+                                                    NumberAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on radius {
+                                                    NumberAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+                                                Behavior on border.color {
+                                                    ColorAnimation {
+                                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                        easing.type: animStyle.smoothEasing
+                                                    }
+                                                }
+
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: "󰆴"
+                                                    font.family: root.iconFontFamily
+                                                    color: delBtnMouse.containsMouse ? "#ff6b6b" : root.themeTextMuted
+                                                    font.pixelSize: 14
                                                     Behavior on color {
                                                         ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
                                                             easing.type: animStyle.smoothEasing
                                                         }
                                                     }
-                                                    Behavior on border.color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
+                                                }
 
-                                                    Text {
-                                                        anchors.centerIn: parent
-                                                        text: "󰆴"
-                                                        font.family: root.iconFontFamily
-                                                        color: delBtnMouse.containsMouse ? "#ff6b6b" : root.themeTextMuted
-                                                        font.pixelSize: 14
-                                                        Behavior on color {
-                                                            ColorAnimation {
-                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                                easing.type: animStyle.smoothEasing
-                                                            }
-                                                        }
-                                                    }
-
-                                                    MouseArea {
-                                                        id: delBtnMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: root.deleteItem(index, model.raw)
-                                                    }
+                                                MouseArea {
+                                                    id: delBtnMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: root.deleteItem(index, model.raw)
                                                 }
                                             }
                                         }

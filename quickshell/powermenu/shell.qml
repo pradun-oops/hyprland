@@ -13,19 +13,19 @@ Scope {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#E4E4E7"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
 
-    property int themeRounding: 24
+    property int themeRounding: 22
     property int themeBorderSize: 2
-    property real themeBgAlpha: 0.84
+    property real themeBgAlpha: 0.25
     property bool animEnabled: true
     property int animDuration: 220
 
-    property color themeBackground: "#111215"
-    property color themeSurface: Qt.rgba(1.0, 1.0, 1.0, 0.09)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -58,12 +58,6 @@ Scope {
     property string targetMonitorName: ""
     property int selectedIndex: 3
     property string uptimeString: "System Active"
-
-    readonly property color activeAccentColor: {
-        if (root.selectedIndex === 3) return "#FF453A"
-        if (root.selectedIndex === 2) return "#FFCC00"
-        return root.themePrimary
-    }
 
     function updateTargetMonitor() {
         if (root.targetMonitorName !== "") return
@@ -137,7 +131,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.min(Math.max(parseInt(rMatch[1]) + 6, 18), 28)
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
             } catch (e) {}
@@ -218,6 +212,12 @@ Scope {
         Qt.quit()
     }
 
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        onActivated: root.dismissMenu()
+    }
+
     component PowerBtn : Item {
         id: btnRoot
         property int btnIndex: 0
@@ -243,14 +243,14 @@ Scope {
 
         Rectangle {
             anchors.fill: parent
-            radius: Math.max(12, root.themeRounding - 6)
+            radius: Math.max(10, root.themeRounding - 6)
             color: btnRoot.isHighlighted
-                   ? Qt.alpha(btnRoot.hoverColor, 0.26)
-                   : Qt.rgba(0.0, 0.0, 0.0, 0.42)
+                   ? Qt.alpha(btnRoot.hoverColor, 0.22)
+                   : root.themeSurface
             border.width: btnRoot.isHighlighted ? 1.5 : 1
             border.color: btnRoot.isHighlighted
-                          ? Qt.alpha(btnRoot.hoverColor, 0.88)
-                          : Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                          ? btnRoot.hoverColor
+                          : Qt.rgba(255, 255, 255, 0.12)
             antialiasing: true
 
             Behavior on color {
@@ -258,21 +258,6 @@ Scope {
             }
             Behavior on border.color {
                 ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 1
-                radius: Math.max(0, parent.radius - 1)
-                opacity: btnRoot.isHighlighted ? 1.0 : 0.0
-                antialiasing: true
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Qt.alpha(btnRoot.hoverColor, 0.20) }
-                    GradientStop { position: 0.5; color: "transparent" }
-                }
-                Behavior on opacity {
-                    NumberAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
-                }
             }
 
             ColumnLayout {
@@ -287,14 +272,14 @@ Scope {
                     Layout.alignment: Qt.AlignHCenter
                     width: 48
                     height: 48
-                    radius: btnRoot.isHighlighted ? 17 : 15
+                    radius: btnRoot.isHighlighted ? 15 : 13
                     color: btnRoot.isHighlighted
-                           ? Qt.alpha(btnRoot.hoverColor, 0.28)
-                           : Qt.rgba(1.0, 1.0, 1.0, 0.09)
+                           ? Qt.alpha(btnRoot.hoverColor, 0.26)
+                           : Qt.alpha(btnRoot.hoverColor, 0.14)
                     border.width: 1
                     border.color: btnRoot.isHighlighted
-                                  ? Qt.alpha(btnRoot.hoverColor, 0.72)
-                                  : Qt.rgba(1.0, 1.0, 1.0, 0.20)
+                                  ? btnRoot.hoverColor
+                                  : Qt.alpha(btnRoot.hoverColor, 0.35)
                     antialiasing: true
 
                     scale: btnRoot.isHighlighted ? 1.06 : 1.0
@@ -337,9 +322,9 @@ Scope {
                     font.family: root.fontFamily
                     color: btnRoot.isHighlighted ? btnRoot.hoverColor : root.themeText
                     font.pixelSize: 13
-                    font.weight: btnRoot.isHighlighted ? Font.ExtraBold : Font.Bold
+                    font.weight: Font.Bold
                     style: Text.Raised
-                    styleColor: Qt.rgba(0, 0, 0, 0.90)
+                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                     Behavior on color {
                         ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
                     }
@@ -351,12 +336,12 @@ Scope {
                     height: 20
                     radius: 6
                     color: btnRoot.isHighlighted
-                           ? Qt.alpha(btnRoot.hoverColor, 0.34)
-                           : Qt.rgba(0.0, 0.0, 0.0, 0.55)
+                           ? Qt.alpha(btnRoot.hoverColor, 0.28)
+                           : Qt.rgba(0, 0, 0, 0.45)
                     border.width: 1
                     border.color: btnRoot.isHighlighted
-                                  ? Qt.alpha(btnRoot.hoverColor, 0.80)
-                                  : Qt.rgba(1.0, 1.0, 1.0, 0.26)
+                                  ? btnRoot.hoverColor
+                                  : Qt.rgba(255, 255, 255, 0.14)
                     antialiasing: true
 
                     Behavior on color {
@@ -370,9 +355,9 @@ Scope {
                         anchors.centerIn: parent
                         text: btnRoot.shortcutKey
                         font.family: root.fontFamily
-                        color: btnRoot.isHighlighted ? "#FFFFFF" : root.themeTextMuted
+                        color: btnRoot.isHighlighted ? root.themeText : root.themeTextMuted
                         font.pixelSize: 10
-                        font.weight: Font.ExtraBold
+                        font.weight: Font.Bold
                         style: Text.Raised
                         styleColor: Qt.rgba(0, 0, 0, 0.85)
                         Behavior on color {
@@ -401,55 +386,72 @@ Scope {
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: modelData.name === root.targetMonitorName
+            property bool isTargetMonitor: modelData && modelData.name === root.targetMonitorName
+
+            property int cardWidth: Math.max(1, Math.round(mainColumn.implicitWidth + 48))
+            property int cardHeight: Math.max(1, Math.round(mainColumn.implicitHeight + 44))
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-power-menu"
-
             WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             exclusiveZone: -1
 
-            visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
+            visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
             anchors {
                 top: true
-                bottom: true
                 left: true
-                right: true
             }
 
+            margins {
+                top: screen ? Math.max(0, Math.round((screen.height - cardHeight) / 2)) : 0
+                left: screen ? Math.max(0, Math.round((screen.width - cardWidth) / 2)) : 0
+            }
+
+            implicitWidth: cardWidth
+            implicitHeight: cardHeight
             color: "transparent"
 
-            Rectangle {
-                anchors.fill: parent
-                color: "#000000"
-                opacity: root.panelVisible ? 0.64 : 0.0
-
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.fadeDuration : 0
-                        easing.type: animStyle.smoothEasing
-                    }
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    keyHandlerItem.forceActiveFocus()
                 }
+            }
 
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: !root.isClosing
-                    onClicked: root.dismissMenu()
-                }
+            Shortcut {
+                sequence: "Escape"
+                context: Qt.ApplicationShortcut
+                onActivated: root.dismissMenu()
             }
 
             Item {
                 id: keyHandlerItem
                 anchors.fill: parent
                 focus: isTargetMonitor
+                enabled: !root.isClosing
+
+                property bool settled: false
+                property bool activeVisibility: root.panelVisible
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
 
                 Component.onCompleted: {
                     if (isTargetMonitor) forceActiveFocus()
                 }
 
-                onVisibleChanged: {
-                    if (visible && isTargetMonitor) forceActiveFocus()
+                onActiveVisibilityChanged: {
+                    if (activeVisibility) {
+                        settled = false
+                        settleTimer.restart()
+                    }
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 40
+                    repeat: false
+                    onTriggered: keyHandlerItem.settled = true
                 }
 
                 Keys.onPressed: (event) => {
@@ -485,305 +487,258 @@ Scope {
                     }
                 }
 
-                Item {
+                opacity: root.panelVisible ? 1.0 : 0.0
+                scale: root.panelVisible ? 1.0 : 0.94
+
+                transform: Translate {
+                    y: root.panelVisible ? 0 : 12
+
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
+                        }
+                    }
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
+                    }
+                }
+
+                Rectangle {
+                    id: cardRect
+                    anchors.fill: parent
+                    radius: root.themeRounding
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    border.width: root.themeBorderSize
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
+                    antialiasing: true
+                    clip: true
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    id: mainColumn
                     anchors.centerIn: parent
-                    implicitWidth: mainColumn.implicitWidth + 52
-                    implicitHeight: mainColumn.implicitHeight + 48
+                    spacing: 18
 
-                    visible: root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
-
-                    Rectangle {
-                        id: cardRect
-                        anchors.fill: parent
-
-                        radius: root.themeRounding
-                        color: root.mixColor(root.themeBackground, "#090a0d", 0.38, root.themeBgAlpha)
-                        border.width: root.themeBorderSize
-                        border.color: Qt.alpha(root.activeAccentColor, 0.68)
-                        antialiasing: true
-                        clip: true
-                        enabled: !root.isClosing
-
-                        property bool settled: false
-                        property bool activeVisibility: root.panelVisible
-
-                        layer.enabled: root.animEnabled && !settled && !root.isClosing
-                        layer.smooth: true
-
-                        onActiveVisibilityChanged: {
-                            if (activeVisibility) {
-                                settled = false
-                                settleTimer.restart()
-                            }
-                        }
-
-                        Timer {
-                            id: settleTimer
-                            interval: animStyle.enterDuration + 40
-                            repeat: false
-                            onTriggered: cardRect.settled = true
-                        }
-
-                        opacity: root.panelVisible ? 1.0 : 0.0
-
-                        transform: [
-                            Scale {
-                                origin.x: cardRect.width / 2
-                                origin.y: cardRect.height / 2
-                                xScale: root.panelVisible ? 1.0 : 0.94
-                                yScale: root.panelVisible ? 1.0 : 0.94
-
-                                Behavior on xScale {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                                Behavior on yScale {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                            },
-                            Translate {
-                                y: root.panelVisible ? 0 : 12
-
-                                Behavior on y {
-                                    NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.enterDuration : 0
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                            }
-                        ]
-
-                        Behavior on opacity {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && root.panelVisible) ? animStyle.fadeDuration : 0
-                                easing.type: animStyle.smoothEasing
-                            }
-                        }
-                        Behavior on border.color {
-                            ColorAnimation {
-                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                easing.type: animStyle.smoothEasing
-                            }
-                        }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
 
                         Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: root.themeBorderSize
-                            radius: Math.max(0, parent.radius - root.themeBorderSize)
+                            width: 38
+                            height: 38
+                            radius: headerIconHover.hovered ? 13 : 11
+                            color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.24 : 0.16)
                             border.width: 1
-                            border.color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
+                            border.color: Qt.alpha(root.themePrimary, headerIconHover.hovered ? 0.65 : 0.35)
                             antialiasing: true
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.12) }
-                                GradientStop { position: 0.4; color: Qt.rgba(1.0, 1.0, 1.0, 0.03) }
-                                GradientStop { position: 1.0; color: "transparent" }
-                            }
-                        }
+                            scale: headerIconHover.hovered ? 1.05 : 1.0
 
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: (mouse) => mouse.accepted = true
+                            HoverHandler { id: headerIconHover }
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰐥"
+                                font.family: root.iconFontFamily
+                                color: root.themePrimary
+                                font.pixelSize: 17
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                Behavior on color {
+                                    ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
+                                }
+                            }
                         }
 
                         ColumnLayout {
-                            id: mainColumn
-                            anchors.centerIn: parent
-                            spacing: 18
+                            spacing: 2
+                            Layout.alignment: Qt.AlignVCenter
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 34
-                                    height: 34
-                                    radius: headerIconHover.hovered ? 12 : 10
-                                    color: Qt.alpha(root.activeAccentColor, headerIconHover.hovered ? 0.28 : 0.22)
-                                    border.width: 1
-                                    border.color: Qt.alpha(root.activeAccentColor, headerIconHover.hovered ? 0.78 : 0.58)
-                                    antialiasing: true
-                                    scale: headerIconHover.hovered ? 1.05 : 1.0
-
-                                    HoverHandler { id: headerIconHover }
-
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on radius {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on color {
-                                        ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
-                                    }
-                                    Behavior on border.color {
-                                        ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
-                                    }
-
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰐥"
-                                        font.family: root.iconFontFamily
-                                        color: root.activeAccentColor
-                                        font.pixelSize: 16
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.85)
-                                        Behavior on color {
-                                            ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0; easing.type: animStyle.smoothEasing }
-                                        }
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    spacing: 1
-                                    Layout.alignment: Qt.AlignVCenter
-
-                                    Text {
-                                        text: "Power Menu"
-                                        font.family: root.fontFamily
-                                        color: "#FFFFFF"
-                                        font.pixelSize: 15
-                                        font.weight: Font.ExtraBold
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.90)
-                                    }
-
-                                    Text {
-                                        text: root.uptimeString
-                                        font.family: root.fontFamily
-                                        color: root.themeTextMuted
-                                        font.pixelSize: 11
-                                        font.weight: Font.SemiBold
-                                        style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.85)
-                                    }
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                Rectangle {
-                                    Layout.preferredWidth: escRow.implicitWidth + 16
-                                    Layout.preferredHeight: 28
-                                    radius: 8
-                                    color: escMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.45)
-                                    border.width: 1
-                                    border.color: escMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.72) : Qt.rgba(1, 1, 1, 0.22)
-                                    antialiasing: true
-
-                                    scale: escMouse.pressed ? 0.92 : (escMouse.containsMouse ? 1.05 : 1.0)
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-                                    Behavior on color {
-                                        ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0; easing.type: animStyle.smoothEasing }
-                                    }
-                                    Behavior on border.color {
-                                        ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0; easing.type: animStyle.smoothEasing }
-                                    }
-
-                                    RowLayout {
-                                        id: escRow
-                                        anchors.centerIn: parent
-                                        spacing: 5
-
-                                        Text {
-                                            text: "ESC"
-                                            font.family: root.fontFamily
-                                            color: root.themePrimary
-                                            font.pixelSize: 10
-                                            font.weight: Font.ExtraBold
-                                            style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
-                                        }
-
-                                        Text {
-                                            text: "Cancel"
-                                            font.family: root.fontFamily
-                                            color: root.themeTextMuted
-                                            font.pixelSize: 11
-                                            font.weight: Font.SemiBold
-                                            style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
-                                        }
-                                    }
-
-                                    MouseArea {
-                                        id: escMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.dismissMenu()
-                                    }
-                                }
+                            Text {
+                                text: "Power Menu"
+                                font.family: root.fontFamily
+                                color: root.themeText
+                                font.pixelSize: 16
+                                font.weight: Font.Bold
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.85)
                             }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                color: Qt.rgba(1, 1, 1, 0.18)
+                            Text {
+                                text: root.uptimeString
+                                font.family: root.fontFamily
+                                color: root.themeTextMuted
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            Layout.preferredWidth: escRow.implicitWidth + 18
+                            Layout.preferredHeight: 32
+                            radius: escMouse.containsMouse ? 11 : 9
+                            color: escMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.25) : root.themeSurface
+                            border.width: 1
+                            border.color: escMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                            antialiasing: true
+
+                            scale: escMouse.pressed ? 0.92 : (escMouse.containsMouse ? 1.05 : 1.0)
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on radius {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                            Behavior on color {
+                                ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0; easing.type: animStyle.smoothEasing }
+                            }
+                            Behavior on border.color {
+                                ColorAnimation { duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0; easing.type: animStyle.smoothEasing }
                             }
 
                             RowLayout {
-                                id: powerLayout
-                                Layout.alignment: Qt.AlignHCenter
-                                spacing: 14
-
-                                PowerBtn {
-                                    btnIndex: 0
-                                    iconText: "󰌾"
-                                    labelText: "Lock"
-                                    shortcutKey: "L"
-                                    cmd: root.scriptPath + " lockscreen open"
-                                }
-
-                                PowerBtn {
-                                    btnIndex: 1
-                                    iconText: "󰍃"
-                                    labelText: "Logout"
-                                    shortcutKey: "E"
-                                    cmd: "loginctl terminate-user $USER"
-                                }
+                                id: escRow
+                                anchors.centerIn: parent
+                                spacing: 6
 
                                 Rectangle {
-                                    Layout.preferredWidth: 1
-                                    Layout.preferredHeight: 88
-                                    Layout.alignment: Qt.AlignVCenter
-                                    color: Qt.rgba(1, 1, 1, 0.22)
-                                    Layout.leftMargin: 4
-                                    Layout.rightMargin: 4
+                                    width: 28
+                                    height: 18
+                                    radius: 5
+                                    color: Qt.alpha(root.themePrimary, 0.20)
+                                    border.width: 1
+                                    border.color: Qt.alpha(root.themePrimary, 0.45)
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "ESC"
+                                        font.family: root.fontFamily
+                                        color: root.themePrimary
+                                        font.pixelSize: 9
+                                        font.weight: Font.Bold
+                                    }
                                 }
 
-                                PowerBtn {
-                                    btnIndex: 2
-                                    iconText: "󰜉"
-                                    labelText: "Reboot"
-                                    shortcutKey: "R"
-                                    cmd: "systemctl reboot"
-                                    hoverColor: "#FFCC00"
-                                }
-
-                                PowerBtn {
-                                    btnIndex: 3
-                                    iconText: "󰐥"
-                                    labelText: "Shutdown"
-                                    shortcutKey: "P"
-                                    cmd: "systemctl poweroff"
-                                    hoverColor: "#FF453A"
+                                Text {
+                                    text: "Cancel"
+                                    font.family: root.fontFamily
+                                    color: root.themeText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
                                 }
                             }
+
+                            MouseArea {
+                                id: escMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.dismissMenu()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Qt.rgba(255, 255, 255, 0.12)
+                    }
+
+                    RowLayout {
+                        id: powerLayout
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 14
+
+                        PowerBtn {
+                            btnIndex: 0
+                            iconText: "󰌾"
+                            labelText: "Lock"
+                            shortcutKey: "L"
+                            cmd: root.scriptPath + " lockscreen open"
+                        }
+
+                        PowerBtn {
+                            btnIndex: 1
+                            iconText: "󰍃"
+                            labelText: "Logout"
+                            shortcutKey: "E"
+                            cmd: "loginctl terminate-user $USER"
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: 88
+                            Layout.alignment: Qt.AlignVCenter
+                            color: Qt.rgba(255, 255, 255, 0.12)
+                            Layout.leftMargin: 4
+                            Layout.rightMargin: 4
+                        }
+
+                        PowerBtn {
+                            btnIndex: 2
+                            iconText: "󰜉"
+                            labelText: "Reboot"
+                            shortcutKey: "R"
+                            cmd: "systemctl reboot"
+                            hoverColor: "#FFCC00"
+                        }
+
+                        PowerBtn {
+                            btnIndex: 3
+                            iconText: "󰐥"
+                            labelText: "Shutdown"
+                            shortcutKey: "P"
+                            cmd: "systemctl poweroff"
+                            hoverColor: "#FF453A"
                         }
                     }
                 }

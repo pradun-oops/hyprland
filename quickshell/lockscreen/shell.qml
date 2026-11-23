@@ -16,6 +16,24 @@ ShellRoot {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
+    property bool animEnabled: true
+    property int animDuration: 220
+
+    QtObject {
+        id: animStyle
+        property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
+        property int enterDuration: Math.round(base * 1.35)
+        property int exitDuration: Math.round(base * 1.05)
+        property int animDuration: base
+        property int morphDuration: Math.round(base * 1.25)
+        property int fadeDuration: Math.round(base * 0.85)
+        property int microDuration: Math.round(base * 0.65)
+        property int scaleDuration: Math.round(base * 1.1)
+        property var smoothEasing: Easing.OutQuint
+        property var expoEasing: Easing.OutExpo
+        property var exitEasing: Easing.OutQuint
+    }
+
     property bool authVisible: false
     property bool unlocking: false
     property string activeScreenName: ""
@@ -45,12 +63,15 @@ ShellRoot {
 
     property color themeBorder: "#ffb3af"
     property color themePrimary: "#ffb3af"
-    property color themeBackground: "#141416"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
-    property color themeOnPrimary: "#141416"
-    property int themeRounding: 20
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
+    property color themeOnPrimary: "#0d0e11"
+    property int themeRounding: 22
     property int themeBorderSize: 2
+    property real themeBgAlpha: 0.25
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -214,6 +235,23 @@ ShellRoot {
         }
     }
 
+    FileView {
+        id: animConfigFile
+        path: Quickshell.env("HOME") + "/.config/hypr/configs/animations.lua"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                let content = text()
+                let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
+                if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
+
+                let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
+                if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
+            } catch (e) {}
+        }
+    }
+
     Process {
         id: userInfoProcess
         command: [
@@ -268,6 +306,7 @@ ShellRoot {
         cachedWpFile.reload()
         colorFile.reload()
         generalFile.reload()
+        animConfigFile.reload()
         userInfoProcess.running = true
         fetchWpProcess.running = true
         root.fetchWeather()
@@ -416,13 +455,13 @@ ShellRoot {
 
                         Behavior on blur {
                             NumberAnimation {
-                                duration: 340
+                                duration: root.animEnabled ? 340 : 0
                                 easing.type: Easing.OutCubic
                             }
                         }
                         Behavior on brightness {
                             NumberAnimation {
-                                duration: 340
+                                duration: root.animEnabled ? 340 : 0
                                 easing.type: Easing.OutCubic
                             }
                         }
@@ -436,7 +475,7 @@ ShellRoot {
 
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: 340
+                            duration: root.animEnabled ? 340 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -471,19 +510,19 @@ ShellRoot {
 
                     Behavior on y {
                         NumberAnimation {
-                            duration: 420
+                            duration: root.animEnabled ? 420 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
                     Behavior on scale {
                         NumberAnimation {
-                            duration: 420
+                            duration: root.animEnabled ? 420 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: 110
+                            duration: root.animEnabled ? 110 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -688,13 +727,13 @@ ShellRoot {
 
                     Behavior on y {
                         NumberAnimation {
-                            duration: 380
+                            duration: root.animEnabled ? 380 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: root.unlocking ? 110 : 280
+                            duration: root.animEnabled ? (root.unlocking ? 110 : 280) : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -704,44 +743,99 @@ ShellRoot {
                         anchors.fill: parent
                         spacing: 14
 
-                        ClippingRectangle {
+                        Item {
                             Layout.alignment: Qt.AlignHCenter
                             width: 96
                             height: 96
-                            radius: 48
-                            color: Qt.alpha(root.themeBackground, 0.65)
-                            border.color: root.themePrimary
-                            border.width: root.themeBorderSize
+                            scale: avatarHover.hovered ? 1.04 : 1.0
 
-                            Text {
-                                anchors.centerIn: parent
-                                text: root.userDisplayName.charAt(0).toUpperCase()
-                                color: root.themePrimary
-                                font.family: root.fontFamily
-                                font.pixelSize: 38
-                                font.weight: Font.Bold
-                                visible: userAvatar.status !== Image.Ready
+                            HoverHandler { id: avatarHover }
+
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
                             }
 
-                            Image {
-                                id: userAvatar
+                            ClippingRectangle {
                                 anchors.fill: parent
-                                source: "file://" + Quickshell.env("HOME") + "/.face"
-                                fillMode: Image.PreserveAspectCrop
-                                smooth: true
-                                visible: status === Image.Ready
+                                radius: 48
+                                color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                                antialiasing: true
 
-                                onStatusChanged: {
-                                    if (status === Image.Error) {
-                                        let home = Quickshell.env("HOME")
-                                        let u = Quickshell.env("USER") || "user"
-                                        if (source.toString() === "file://" + home + "/.face") {
-                                            source = "file://" + home + "/.face.icon"
-                                        } else if (source.toString() === "file://" + home + "/.face.icon") {
-                                            source = "file:///var/lib/AccountsService/icons/" + u
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 48
+                                    gradient: Gradient {
+                                        orientation: Gradient.Vertical
+                                        GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, 0.14) }
+                                        GradientStop { position: 0.45; color: "transparent" }
+                                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.22) }
+                                    }
+                                    z: 2
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.userDisplayName.charAt(0).toUpperCase()
+                                    color: root.themePrimary
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 38
+                                    font.weight: Font.Bold
+                                    visible: userAvatar.status !== Image.Ready
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                }
+
+                                Image {
+                                    id: userAvatar
+                                    anchors.fill: parent
+                                    source: "file://" + Quickshell.env("HOME") + "/.face"
+                                    fillMode: Image.PreserveAspectCrop
+                                    smooth: true
+                                    visible: status === Image.Ready
+
+                                    onStatusChanged: {
+                                        if (status === Image.Error) {
+                                            let home = Quickshell.env("HOME")
+                                            let u = Quickshell.env("USER") || "user"
+                                            if (source.toString() === "file://" + home + "/.face") {
+                                                source = "file://" + home + "/.face.icon"
+                                            } else if (source.toString() === "file://" + home + "/.face.icon") {
+                                                source = "file:///var/lib/AccountsService/icons/" + u
+                                            }
                                         }
                                     }
                                 }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 48
+                                color: "transparent"
+                                border.width: root.themeBorderSize
+                                border.color: avatarHover.hovered ? Qt.alpha(root.themePrimary, 0.75) : Qt.alpha(root.themePrimary, 0.45)
+                                antialiasing: true
+                                z: 4
+
+                                Behavior on border.color {
+                                    ColorAnimation {
+                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: root.themeBorderSize
+                                radius: Math.max(0, 48 - root.themeBorderSize)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Qt.rgba(255, 255, 255, 0.18)
+                                antialiasing: true
+                                z: 5
                             }
                         }
 
@@ -757,7 +851,7 @@ ShellRoot {
                                 font.pixelSize: 21
                                 font.weight: Font.Bold
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                styleColor: Qt.rgba(0, 0, 0, 0.85)
                             }
 
                             Text {
@@ -768,7 +862,7 @@ ShellRoot {
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                styleColor: Qt.rgba(0, 0, 0, 0.80)
                             }
                         }
 
@@ -777,17 +871,55 @@ ShellRoot {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 50
                             radius: Math.max(12, root.themeRounding - 6)
-                            color: Qt.alpha(root.themeBackground, 0.70)
+                            color: passwordField.activeFocus
+                                   ? root.mixColor(root.themeBackground, root.themePrimary, 0.08, 0.46)
+                                   : root.themeSurface
                             border.color: root.isAuthenticating
                                           ? root.themePrimary
-                                          : (passwordField.activeFocus ? Qt.alpha(root.themePrimary, 0.85) : Qt.alpha(root.themePrimary, 0.35))
+                                          : (passwordField.activeFocus ? Qt.alpha(root.themePrimary, 0.75) : Qt.alpha(root.themePrimary, 0.35))
                             border.width: root.themeBorderSize
                             antialiasing: true
+                            clip: true
 
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
                             Behavior on border.color {
                                 ColorAnimation {
-                                    duration: 180
-                                    easing.type: Easing.OutCubic
+                                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: passwordBox.radius
+                                gradient: Gradient {
+                                    orientation: Gradient.Vertical
+                                    GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, passwordField.activeFocus ? 0.09 : 0.05) }
+                                    GradientStop { position: 0.45; color: "transparent" }
+                                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.18) }
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: root.themeBorderSize
+                                radius: Math.max(0, passwordBox.radius - root.themeBorderSize)
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Qt.rgba(255, 255, 255, passwordField.activeFocus ? 0.18 : 0.12)
+                                antialiasing: true
+                                z: 5
+
+                                Behavior on border.color {
+                                    ColorAnimation {
+                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                        easing.type: animStyle.smoothEasing
+                                    }
                                 }
                             }
 
@@ -796,6 +928,7 @@ ShellRoot {
                                 anchors.leftMargin: 14
                                 anchors.rightMargin: 8
                                 spacing: 8
+                                z: 10
 
                                 Text {
                                     text: "󰌾"
@@ -803,6 +936,15 @@ ShellRoot {
                                     font.pixelSize: 15
                                     color: passwordField.activeFocus ? root.themePrimary : root.themeTextMuted
                                     Layout.alignment: Qt.AlignVCenter
+                                    style: Text.Raised
+                                    styleColor: Qt.rgba(0, 0, 0, 0.80)
+
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                 }
 
                                 TextField {
@@ -812,7 +954,7 @@ ShellRoot {
                                     enabled: !root.isAuthenticating && !root.unlocking
                                     echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
                                     placeholderText: "Enter password..."
-                                    placeholderTextColor: Qt.rgba(1.0, 1.0, 1.0, 0.40)
+                                    placeholderTextColor: Qt.rgba(1.0, 1.0, 1.0, 0.42)
                                     color: root.themeText
                                     font.family: root.fontFamily
                                     font.pixelSize: 13
@@ -841,9 +983,38 @@ ShellRoot {
                                 Rectangle {
                                     width: 30
                                     height: 30
-                                    radius: 8
-                                    color: eyeMouseArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                                    radius: eyeMouseArea.containsMouse ? 11 : 8
+                                    color: eyeMouseArea.containsMouse ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(255, 255, 255, 0.06)
+                                    border.width: 1
+                                    border.color: eyeMouseArea.containsMouse ? Qt.alpha(root.themePrimary, 0.55) : Qt.rgba(255, 255, 255, 0.12)
                                     Layout.alignment: Qt.AlignVCenter
+                                    antialiasing: true
+                                    scale: eyeMouseArea.pressed ? 0.92 : (eyeMouseArea.containsMouse ? 1.05 : 1.0)
+
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
 
                                     Text {
                                         anchors.centerIn: parent
@@ -851,6 +1022,15 @@ ShellRoot {
                                         font.family: root.iconFontFamily
                                         font.pixelSize: 15
                                         color: eyeMouseArea.containsMouse ? root.themePrimary : root.themeTextMuted
+                                        style: Text.Raised
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
+
+                                        Behavior on color {
+                                            ColorAnimation {
+                                                duration: root.animEnabled ? animStyle.microDuration : 0
+                                                easing.type: animStyle.smoothEasing
+                                            }
+                                        }
                                     }
 
                                     MouseArea {
@@ -865,16 +1045,40 @@ ShellRoot {
                                 Rectangle {
                                     width: 34
                                     height: 34
-                                    radius: 9
+                                    radius: submitMouse.containsMouse ? 12 : 9
                                     color: root.passwordInput.length > 0
                                            ? (submitMouse.containsMouse ? Qt.lighter(root.themePrimary, 1.08) : root.themePrimary)
-                                           : Qt.rgba(1, 1, 1, 0.08)
+                                           : Qt.alpha(root.themePrimary, 0.14)
+                                    border.width: 1
+                                    border.color: root.passwordInput.length > 0
+                                                  ? root.themePrimary
+                                                  : Qt.alpha(root.themePrimary, 0.30)
                                     Layout.alignment: Qt.AlignVCenter
+                                    antialiasing: true
+                                    scale: submitMouse.pressed ? 0.92 : (submitMouse.containsMouse && root.passwordInput.length > 0 ? 1.05 : 1.0)
 
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: 160
-                                            easing.type: Easing.OutCubic
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
 
@@ -884,7 +1088,7 @@ ShellRoot {
                                         font.family: root.iconFontFamily
                                         font.pixelSize: 15
                                         font.weight: Font.Bold
-                                        color: root.passwordInput.length > 0 ? root.themeOnPrimary : root.themeTextMuted
+                                        color: root.passwordInput.length > 0 ? root.themeOnPrimary : root.themePrimary
 
                                         RotationAnimator on rotation {
                                             running: root.isAuthenticating
@@ -916,12 +1120,12 @@ ShellRoot {
                             font.weight: Font.Bold
                             opacity: text.length > 0 ? 1.0 : 0.0
                             style: Text.Raised
-                            styleColor: Qt.rgba(0, 0, 0, 0.7)
+                            styleColor: Qt.rgba(0, 0, 0, 0.85)
 
                             Behavior on opacity {
                                 NumberAnimation {
-                                    duration: 160
-                                    easing.type: Easing.OutCubic
+                                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
                                 }
                             }
                         }
@@ -939,7 +1143,7 @@ ShellRoot {
 
                     Behavior on opacity {
                         NumberAnimation {
-                            duration: 110
+                            duration: root.animEnabled ? 110 : 0
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -949,12 +1153,58 @@ ShellRoot {
                         Layout.alignment: Qt.AlignHCenter
                         width: 360
                         height: 76
-                        radius: Math.max(14, root.themeRounding - 2)
-                        color: Qt.alpha(root.themeBackground, 0.56)
-                        border.color: Qt.alpha(root.themePrimary, 0.38)
-                        border.width: 1
+                        radius: root.themeRounding
+                        color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                        border.color: musicCardHover.hovered ? Qt.alpha(root.themePrimary, 0.65) : Qt.alpha(root.themePrimary, 0.35)
+                        border.width: root.themeBorderSize
                         antialiasing: true
+                        clip: true
                         visible: root.activePlayer !== null && (root.activePlayer.trackTitle !== "" || root.activePlayer.isPlaying)
+                        scale: musicCardHover.hovered ? 1.015 : 1.0
+
+                        HoverHandler { id: musicCardHover }
+
+                        Behavior on scale {
+                            NumberAnimation {
+                                duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: musicCard.radius
+                            gradient: Gradient {
+                                orientation: Gradient.Vertical
+                                GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, musicCardHover.hovered ? 0.09 : 0.05) }
+                                GradientStop { position: 0.45; color: "transparent" }
+                                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.18) }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: root.themeBorderSize
+                            radius: Math.max(0, musicCard.radius - root.themeBorderSize)
+                            color: "transparent"
+                            border.width: 1
+                            border.color: Qt.rgba(255, 255, 255, musicCardHover.hovered ? 0.18 : 0.12)
+                            antialiasing: true
+                            z: 5
+
+                            Behavior on border.color {
+                                ColorAnimation {
+                                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
+                        }
 
                         MouseArea {
                             anchors.fill: parent
@@ -966,32 +1216,47 @@ ShellRoot {
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             spacing: 12
+                            z: 10
 
-                            ClippingRectangle {
+                            Item {
                                 Layout.preferredWidth: 52
                                 Layout.preferredHeight: 52
-                                radius: 11
-                                color: Qt.alpha(root.themePrimary, 0.16)
-                                border.color: Qt.alpha(root.themePrimary, 0.35)
-                                border.width: 1
 
-                                Image {
-                                    id: albumArt
+                                ClippingRectangle {
                                     anchors.fill: parent
-                                    source: root.activePlayer && root.activePlayer.trackArtUrl ? root.activePlayer.trackArtUrl : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    smooth: true
-                                    asynchronous: true
-                                    visible: status === Image.Ready
+                                    radius: Math.max(10, root.themeRounding - 10)
+                                    color: Qt.alpha(root.themePrimary, 0.16)
+                                    antialiasing: true
+
+                                    Image {
+                                        id: albumArt
+                                        anchors.fill: parent
+                                        source: root.activePlayer && root.activePlayer.trackArtUrl ? root.activePlayer.trackArtUrl : ""
+                                        fillMode: Image.PreserveAspectCrop
+                                        smooth: true
+                                        asynchronous: true
+                                        visible: status === Image.Ready
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰝚"
+                                        font.family: root.iconFontFamily
+                                        font.pixelSize: 20
+                                        color: root.themePrimary
+                                        visible: albumArt.status !== Image.Ready
+                                        style: Text.Raised
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                    }
                                 }
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "󰝚"
-                                    font.family: root.iconFontFamily
-                                    font.pixelSize: 20
-                                    color: root.themePrimary
-                                    visible: albumArt.status !== Image.Ready
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Math.max(10, root.themeRounding - 10)
+                                    color: "transparent"
+                                    border.color: Qt.alpha(root.themePrimary, 0.45)
+                                    border.width: 1
+                                    antialiasing: true
                                 }
                             }
 
@@ -1009,20 +1274,20 @@ ShellRoot {
                                     font.weight: Font.Bold
                                     elide: Text.ElideRight
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.85)
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
                                     text: root.activePlayer && root.activePlayer.trackArtist !== "" ? root.activePlayer.trackArtist : "Unknown Artist"
                                     color: root.themePrimary
-                                    opacity: 0.88
+                                    opacity: 0.92
                                     font.family: root.fontFamily
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                     elide: Text.ElideRight
                                     style: Text.Raised
-                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                    styleColor: Qt.rgba(0, 0, 0, 0.75)
                                 }
                             }
 
@@ -1033,15 +1298,35 @@ ShellRoot {
                                 Rectangle {
                                     width: 30
                                     height: 30
-                                    radius: 9
-                                    color: prevBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
-                                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                                    radius: prevBtnMouse.containsMouse ? 12 : 9
+                                    color: prevBtnMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.24) : root.themeSurface
+                                    border.color: prevBtnMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
                                     border.width: 1
+                                    antialiasing: true
+                                    scale: prevBtnMouse.pressed ? 0.92 : (prevBtnMouse.containsMouse ? 1.05 : 1.0)
 
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: 140
-                                            easing.type: Easing.OutCubic
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
 
@@ -1050,7 +1335,9 @@ ShellRoot {
                                         text: "󰒮"
                                         font.family: root.iconFontFamily
                                         font.pixelSize: 14
-                                        color: root.themeText
+                                        color: prevBtnMouse.containsMouse ? root.themePrimary : root.themeText
+                                        style: Text.Raised
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
                                     }
 
                                     MouseArea {
@@ -1065,13 +1352,29 @@ ShellRoot {
                                 Rectangle {
                                     width: 36
                                     height: 36
-                                    radius: 10
+                                    radius: playBtnMouse.containsMouse ? 13 : 10
                                     color: playBtnMouse.containsMouse ? Qt.lighter(root.themePrimary, 1.08) : root.themePrimary
+                                    border.width: 1
+                                    border.color: Qt.rgba(255, 255, 255, 0.25)
+                                    antialiasing: true
+                                    scale: playBtnMouse.pressed ? 0.92 : (playBtnMouse.containsMouse ? 1.06 : 1.0)
 
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: 140
-                                            easing.type: Easing.OutCubic
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
 
@@ -1095,15 +1398,35 @@ ShellRoot {
                                 Rectangle {
                                     width: 30
                                     height: 30
-                                    radius: 9
-                                    color: nextBtnMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
-                                    border.color: Qt.rgba(1, 1, 1, 0.12)
+                                    radius: nextBtnMouse.containsMouse ? 12 : 9
+                                    color: nextBtnMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.24) : root.themeSurface
+                                    border.color: nextBtnMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
                                     border.width: 1
+                                    antialiasing: true
+                                    scale: nextBtnMouse.pressed ? 0.92 : (nextBtnMouse.containsMouse ? 1.05 : 1.0)
 
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? animStyle.microDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: 140
-                                            easing.type: Easing.OutCubic
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
                                         }
                                     }
 
@@ -1112,7 +1435,9 @@ ShellRoot {
                                         text: "󰒭"
                                         font.family: root.iconFontFamily
                                         font.pixelSize: 14
-                                        color: root.themeText
+                                        color: nextBtnMouse.containsMouse ? root.themePrimary : root.themeText
+                                        style: Text.Raised
+                                        styleColor: Qt.rgba(0, 0, 0, 0.75)
                                     }
 
                                     MouseArea {
@@ -1128,41 +1453,86 @@ ShellRoot {
                     }
 
                     Rectangle {
+                        id: hintPill
                         Layout.alignment: Qt.AlignHCenter
-                        width: hintRow.implicitWidth + 24
-                        height: 32
-                        radius: 16
-                        color: Qt.alpha(root.themeBackground, 0.45)
-                        border.width: 1
-                        border.color: Qt.alpha(root.themePrimary, 0.30)
+                        width: hintRow.implicitWidth + 26
+                        height: 34
+                        radius: height / 2
+                        color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                        border.width: root.themeBorderSize
+                        border.color: hintHover.hovered ? Qt.alpha(root.themePrimary, 0.65) : Qt.alpha(root.themePrimary, 0.35)
                         opacity: root.authVisible ? 0.0 : 1.0
                         visible: opacity > 0.01
+                        antialiasing: true
+                        clip: true
+                        scale: hintHover.hovered ? 1.03 : 1.0
 
+                        HoverHandler { id: hintHover }
+
+                        Behavior on scale {
+                            NumberAnimation {
+                                duration: root.animEnabled ? animStyle.scaleDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
                         Behavior on opacity {
                             NumberAnimation {
-                                duration: 240
-                                easing.type: Easing.OutCubic
+                                duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
                             }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: root.animEnabled ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: hintPill.radius
+                            gradient: Gradient {
+                                orientation: Gradient.Vertical
+                                GradientStop { position: 0.0; color: Qt.rgba(255, 255, 255, hintHover.hovered ? 0.09 : 0.05) }
+                                GradientStop { position: 0.45; color: "transparent" }
+                                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.18) }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: root.themeBorderSize
+                            radius: Math.max(0, hintPill.radius - root.themeBorderSize)
+                            color: "transparent"
+                            border.width: 1
+                            border.color: Qt.rgba(255, 255, 255, hintHover.hovered ? 0.18 : 0.12)
+                            antialiasing: true
+                            z: 5
                         }
 
                         RowLayout {
                             id: hintRow
                             anchors.centerIn: parent
                             spacing: 8
+                            z: 10
 
                             Text {
                                 text: "󰌾"
                                 font.family: root.iconFontFamily
                                 font.pixelSize: 12
                                 color: root.themePrimary
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.80)
                             }
 
                             Text {
                                 text: "Tap anywhere or press any key to unlock"
                                 font.family: root.fontFamily
                                 font.pixelSize: 11
-                                font.weight: Font.Medium
+                                font.weight: Font.Bold
                                 color: root.themeTextMuted
+                                style: Text.Raised
+                                styleColor: Qt.rgba(0, 0, 0, 0.80)
                             }
                         }
                     }

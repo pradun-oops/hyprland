@@ -23,7 +23,7 @@ Scope {
         property int enterDuration: Math.round(base * 1.35)
         property int animDuration: base
         property int morphDuration: Math.round(base * 1.25)
-        property int fadeDuration: Math.round(base * 0.8)
+        property int fadeDuration: Math.round(base * 0.85)
         property int microDuration: Math.round(base * 0.65)
         property int scaleDuration: Math.round(base * 1.1)
         property var smoothEasing: Easing.OutQuint
@@ -38,6 +38,7 @@ Scope {
 
     Shortcut {
         sequence: "Escape"
+        context: Qt.ApplicationShortcut
         onActivated: root.quitApp()
     }
 
@@ -69,15 +70,15 @@ Scope {
         }
     }
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
-    property real themeBgAlpha: 0.36
+    property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.68)
-    property color themeSurfaceHover: Qt.rgba(0.08, 0.08, 0.12, 0.78)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
     property color themeBorder: "#ffb3af"
-    property color themeText: "#ffffff"
+    property color themeText: "#FFFFFF"
     property color themeTextMuted: "#D4D4D8"
     property color themePrimary: "#ffb3af"
 
@@ -113,10 +114,6 @@ Scope {
                     root.themeBorder = hex
                     root.themePrimary = hex
                 }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
-                }
             } catch (e) {}
         }
     }
@@ -130,7 +127,7 @@ Scope {
             try {
                 let content = text()
                 let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = Math.max(16, parseInt(rMatch[1]))
+                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
 
                 let bMatch = content.match(/border_size\s*=\s*(\d+)/)
                 if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
@@ -446,8 +443,20 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: root.lockedMonitor !== "" && modelData.name === root.lockedMonitor
-            visible: isTargetMonitor && !root.isClosing
+            property bool isTargetMonitor: modelData && root.lockedMonitor !== "" && modelData.name === root.lockedMonitor
+            visible: modelData !== null && isTargetMonitor && !root.isClosing
+
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    searchInput.forceActiveFocus()
+                }
+            }
+
+            onIsTargetMonitorChanged: {
+                if (isTargetMonitor) {
+                    searchInput.forceActiveFocus()
+                }
+            }
 
             WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "qs-spotlight"
@@ -456,107 +465,75 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
 
             Shortcut {
                 sequence: "Escape"
+                context: Qt.ApplicationShortcut
                 onActivated: root.quitApp()
             }
 
             anchors {
                 top: true
-                bottom: true
-                left: true
-                right: true
             }
 
-            mask: Region { item: searchContainer }
+            margins {
+                top: 190
+            }
+
+            implicitWidth: screen ? Math.min(760, screen.width - 40) : 760
+            implicitHeight: Math.max(1, Math.round(searchContainer.height))
             color: "transparent"
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
-            Rectangle {
+            Item {
                 id: searchContainer
-                width: Math.min(760, parent.width - 40)
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
 
                 property real targetHeight: mainLayout.implicitHeight + 24
                 height: targetHeight
 
-                anchors.top: parent.top
-                anchors.topMargin: 190
-                anchors.horizontalCenter: parent.horizontalCenter
-
-                radius: root.themeRounding
-                border.width: root.themeBorderSize
-                border.color: Qt.alpha(root.themePrimary, 0.48)
-                color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                antialiasing: true
-                clip: true
-                enabled: !root.isClosing
-
-                Rectangle {
-                    anchors.fill: parent
-                    radius: parent.radius
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.12) }
-                        GradientStop { position: 0.25; color: Qt.rgba(1.0, 1.0, 1.0, 0.02) }
-                        GradientStop { position: 1.0; color: Qt.rgba(0.0, 0.0, 0.0, 0.12) }
-                    }
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: root.themeBorderSize
-                    radius: Math.max(0, parent.radius - root.themeBorderSize)
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
-                    antialiasing: true
-                }
-
                 property bool shown: false
+                property bool settled: false
                 property bool panelVisible: shown && !root.isClosing
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
 
                 Component.onCompleted: {
                     shown = true
+                    settleTimer.start()
+                    if (spotlightWindow.isTargetMonitor) searchInput.forceActiveFocus()
+                }
+
+                Timer {
+                    id: settleTimer
+                    interval: animStyle.enterDuration + 60
+                    repeat: false
+                    onTriggered: searchContainer.settled = true
                 }
 
                 opacity: panelVisible ? 1.0 : 0.0
+                scale: panelVisible ? 1.0 : 0.94
+                enabled: !root.isClosing
 
-                transform: [
-                    Scale {
-                        origin.x: searchContainer.width / 2
-                        origin.y: 35
-                        xScale: searchContainer.panelVisible ? 1.0 : 0.94
-                        yScale: searchContainer.panelVisible ? 1.0 : 0.94
-
-                        Behavior on xScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && searchContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                        Behavior on yScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && searchContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                    },
-                    Translate {
-                        y: searchContainer.panelVisible ? 0 : -14
-                        Behavior on y {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && searchContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
+                transform: Translate {
+                    y: searchContainer.panelVisible ? 0 : -12
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && searchContainer.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
-                ]
+                }
 
                 Behavior on height {
                     NumberAnimation {
                         duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && searchContainer.panelVisible) ? animStyle.enterDuration : 0
                         easing.type: animStyle.expoEasing
                     }
                 }
@@ -568,23 +545,28 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                     }
                 }
 
-                Behavior on color {
-                    ColorAnimation {
-                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                        easing.type: animStyle.smoothEasing
-                    }
-                }
-
-                Behavior on border.color {
-                    ColorAnimation {
-                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                        easing.type: animStyle.smoothEasing
-                    }
-                }
-
-                MouseArea {
+                Rectangle {
                     anchors.fill: parent
-                    onClicked: (mouse) => mouse.accepted = true
+                    radius: root.themeRounding
+                    border.width: root.themeBorderSize
+                    border.color: Qt.alpha(root.themePrimary, 0.35)
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    antialiasing: true
+                    clip: true
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
                 }
 
                 ColumnLayout {
@@ -604,9 +586,9 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                             width: 34
                             height: 34
                             radius: root.searchMode === "apps" ? 10 : 12
-                            color: Qt.alpha(root.themePrimary, 0.22)
+                            color: Qt.alpha(root.themePrimary, 0.16)
                             border.width: 1
-                            border.color: Qt.alpha(root.themePrimary, 0.42)
+                            border.color: Qt.alpha(root.themePrimary, 0.35)
                             Layout.alignment: Qt.AlignVCenter
                             antialiasing: true
 
@@ -646,7 +628,7 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                             selectedTextColor: root.themeText
 
                             placeholderText: root.searchMode === "apps" ? "Search applications..." : "Search files..."
-                            placeholderTextColor: Qt.rgba(1.0, 1.0, 1.0, 0.52)
+                            placeholderTextColor: Qt.rgba(255, 255, 255, 0.48)
                             verticalAlignment: TextInput.AlignVCenter
 
                             background: Item {}
@@ -701,7 +683,7 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                             radius: 8
                             color: clearBtnMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface
                             border.width: 1
-                            border.color: clearBtnMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                            border.color: clearBtnMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.55) : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
                             visible: opacity > 0.01
                             opacity: hasText ? 1.0 : 0.0
@@ -759,9 +741,9 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                             Layout.preferredHeight: 34
                             Layout.alignment: Qt.AlignVCenter
                             radius: 10
-                            color: Qt.rgba(0.02, 0.02, 0.03, 0.72)
+                            color: root.themeSurface
                             border.width: 1
-                            border.color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                            border.color: Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
 
                             Rectangle {
@@ -771,9 +753,9 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                                 y: 3
                                 x: root.searchMode === "apps" ? 3 : (parent.width / 2)
                                 radius: 8
-                                color: root.mixColor(root.themeBackground, root.themePrimary, 0.28, 0.88)
+                                color: root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.65)
                                 border.width: 1
-                                border.color: Qt.alpha(root.themePrimary, 0.72)
+                                border.color: Qt.alpha(root.themePrimary, 0.55)
                                 antialiasing: true
 
                                 Behavior on x {
@@ -816,6 +798,8 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                                             font.pixelSize: 11
                                             font.weight: Font.Bold
                                             color: root.searchMode === "apps" ? root.themeText : root.themeTextMuted
+                                            style: Text.Raised
+                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
 
                                             Behavior on color {
                                                 ColorAnimation {
@@ -864,6 +848,8 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                                             font.pixelSize: 11
                                             font.weight: Font.Bold
                                             color: root.searchMode === "files" ? root.themeText : root.themeTextMuted
+                                            style: Text.Raised
+                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
 
                                             Behavior on color {
                                                 ColorAnimation {
@@ -893,7 +879,7 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                             radius: 9
                             color: escBadgeMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface
                             border.width: 1
-                            border.color: escBadgeMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.55) : Qt.rgba(1.0, 1.0, 1.0, 0.18)
+                            border.color: escBadgeMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.55) : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
                             scale: escBadgeMouse.pressed ? 0.92 : (escBadgeMouse.containsMouse ? 1.05 : 1.0)
 
@@ -945,7 +931,7 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                     Rectangle {
                         Layout.fillWidth: true
                         height: 1
-                        color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                        color: Qt.rgba(255, 255, 255, 0.12)
                         visible: searchResultsModel.count > 0 || searchInput.text.trim() !== ""
                     }
 
@@ -1101,14 +1087,14 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                                 anchors.topMargin: 1
                                 anchors.bottomMargin: 1
 
-                                radius: Math.max(8, root.themeRounding - 10)
+                                radius: Math.max(10, root.themeRounding - 8)
                                 color: itemCardWrapper.isSelected
-                                       ? root.mixColor(root.themeBackground, root.themePrimary, 0.22, 0.78)
+                                       ? root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.62)
                                        : (itemCardMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface)
                                 border.width: 1
                                 border.color: itemCardWrapper.isSelected
                                               ? Qt.alpha(root.themePrimary, 0.65)
-                                              : (itemCardMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.48) : Qt.rgba(1.0, 1.0, 1.0, 0.16))
+                                              : (itemCardMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(255, 255, 255, 0.12))
                                 antialiasing: true
                                 scale: itemCardMouse.pressed
                                        ? 0.985
@@ -1197,9 +1183,9 @@ with open(os.path.expanduser('~/.config/quickshell/json/app_cache.json'), 'w', e
                                         Layout.preferredHeight: 20
                                         Layout.preferredWidth: typeText.implicitWidth + 12
                                         radius: 5
-                                        color: model.itemType === "app" ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(1.0, 1.0, 1.0, 0.10)
+                                        color: model.itemType === "app" ? Qt.alpha(root.themePrimary, 0.18) : Qt.rgba(255, 255, 255, 0.10)
                                         border.width: 1
-                                        border.color: model.itemType === "app" ? Qt.alpha(root.themePrimary, 0.48) : Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                                        border.color: model.itemType === "app" ? Qt.alpha(root.themePrimary, 0.42) : Qt.rgba(255, 255, 255, 0.14)
                                         antialiasing: true
                                         Layout.alignment: Qt.AlignVCenter
 

@@ -12,19 +12,19 @@ Scope {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#a2d398"
-    property color themeText: "#ffffff"
-    property color themeTextMuted: "#a1a1aa"
-    property color themeOnPrimary: "#141416"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
+    property color themeTextMuted: "#D4D4D8"
+    property color themeOnPrimary: "#0d0e11"
 
-    property int themeRounding: 20
+    property int themeRounding: 22
     property int themeBorderSize: 2
     property real themeBgAlpha: 0.25
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(0.03, 0.03, 0.05, 0.58)
-    property color themeSurfaceHover: Qt.rgba(0.10, 0.10, 0.14, 0.74)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property color themeSurfaceHover: Qt.rgba(0, 0, 0, 0.62)
 
     property bool animEnabled: true
     property int animDuration: 220
@@ -37,7 +37,7 @@ Scope {
         property int exitDuration: Math.round(base * 0.85)
         property int animDuration: base
         property int morphDuration: Math.round(base * 1.25)
-        property int fadeDuration: Math.round(base * 0.8)
+        property int fadeDuration: Math.round(base * 0.85)
         property int microDuration: Math.round(base * 0.65)
         property int scaleDuration: Math.round(base * 1.1)
         property var smoothEasing: Easing.OutQuint
@@ -84,6 +84,12 @@ Scope {
         if (root.isClosing) return
         root.isClosing = true
         Qt.quit()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        onActivated: root.quitApp()
     }
 
     function readJsonSync(path, fallback) {
@@ -214,10 +220,6 @@ Scope {
                 if (match && match[1]) {
                     root.themeBorder = "#" + match[1]
                     root.themePrimary = "#" + match[1]
-                }
-                let bgMatch = content.match(/background\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/background\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (bgMatch && bgMatch[1]) {
-                    root.themeBackground = "#" + bgMatch[1]
                 }
             } catch (e) {}
         }
@@ -392,7 +394,14 @@ except Exception:
                     root.mediaStatus = out[4].trim()
                     root.mediaTitle = out[5].trim()
                     root.mediaArtist = out[6].trim()
-                    root.mediaArt = out[7].trim()
+                    let rawArt = out[7].trim()
+                    if (rawArt.startsWith("file://") || rawArt.startsWith("http://") || rawArt.startsWith("https://")) {
+                        root.mediaArt = rawArt
+                    } else if (rawArt.length > 0) {
+                        root.mediaArt = "file://" + rawArt
+                    } else {
+                        root.mediaArt = ""
+                    }
                 }
             }
         }
@@ -518,8 +527,8 @@ except Exception:
             required property var modelData
             screen: modelData
 
-            property bool isTargetMonitor: root.targetMonitorName !== "" && modelData.name === root.targetMonitorName
-            visible: isTargetMonitor && !root.isClosing
+            property bool isTargetMonitor: modelData && root.targetMonitorName !== "" && modelData.name === root.targetMonitorName
+            visible: modelData !== null && isTargetMonitor && !root.isClosing
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-control-center"
@@ -528,93 +537,84 @@ except Exception:
 
             anchors {
                 top: true
-                bottom: true
-                left: true
                 right: true
             }
 
+            margins {
+                top: root.windowMarginTop
+                right: root.windowMarginRight
+            }
+
+            implicitWidth: 400
+            implicitHeight: Math.max(1, Math.round(ccContainer.height))
             color: "transparent"
 
-            Shortcut {
-                sequence: "Escape"
-                onActivated: root.quitApp()
+            onVisibleChanged: {
+                if (visible && isTargetMonitor) {
+                    ccContainer.forceActiveFocus()
+                }
             }
 
-            MouseArea {
-                anchors.fill: parent
-                enabled: !root.isClosing
-                onClicked: root.quitApp()
-            }
-
-            Rectangle {
+            Item {
                 id: ccContainer
                 width: 400
-                implicitHeight: mainColumn.implicitHeight + 40
-                height: Math.min(implicitHeight, parent.height - 70)
-
-                anchors.top: parent.top
-                anchors.right: parent.right
-                anchors.topMargin: root.windowMarginTop
-                anchors.rightMargin: root.windowMarginRight
-
-                radius: root.themeRounding
-                color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                border.width: root.themeBorderSize
-                border.color: root.editMode ? Qt.alpha(root.themePrimary, 0.72) : Qt.alpha(root.themePrimary, 0.40)
-                antialiasing: true
-                clip: true
+                property int maxCardHeight: ccWindow.screen ? Math.max(200, ccWindow.screen.height - root.windowMarginTop - 20) : 900
+                height: Math.min(mainColumn.implicitHeight + 40, maxCardHeight)
+                focus: isTargetMonitor
+                enabled: !root.isClosing
 
                 property bool shown: false
-                property bool layoutReady: false
+                property bool settled: false
                 property bool panelVisible: shown && !root.isClosing
+
+                layer.enabled: root.animEnabled && !settled && !root.isClosing
+                layer.smooth: true
 
                 Component.onCompleted: {
                     shown = true
-                    readyTimer.start()
+                    settleTimer.start()
+                    if (isTargetMonitor) forceActiveFocus()
+                }
+
+                Keys.onEscapePressed: (event) => {
+                    if (!root.isClosing) {
+                        event.accepted = true
+                        root.quitApp()
+                    }
+                }
+
+                onHeightChanged: {
+                    settled = false
+                    settleTimer.restart()
                 }
 
                 Timer {
-                    id: readyTimer
-                    interval: animStyle.enterDuration
+                    id: settleTimer
+                    interval: animStyle.morphDuration + 40
                     repeat: false
-                    onTriggered: ccContainer.layoutReady = true
+                    onTriggered: ccContainer.settled = true
                 }
 
                 opacity: panelVisible ? 1.0 : 0.0
-                enabled: !root.isClosing
+                scale: panelVisible ? 1.0 : 0.94
 
-                transform: [
-                    Scale {
-                        origin.x: ccContainer.width / 2
-                        origin.y: 0
-                        xScale: ccContainer.panelVisible ? 1.0 : 0.94
-                        yScale: ccContainer.panelVisible ? 1.0 : 0.94
+                transform: Translate {
+                    y: ccContainer.panelVisible ? 0 : -12
 
-                        Behavior on xScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && ccContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                        Behavior on yScale {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && ccContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
-                        }
-                    },
-                    Translate {
-                        x: 0
-                        y: ccContainer.panelVisible ? 0 : -12
-
-                        Behavior on y {
-                            NumberAnimation {
-                                duration: (root.animEnabled && !root.isClosing && ccContainer.panelVisible) ? animStyle.enterDuration : 0
-                                easing.type: animStyle.expoEasing
-                            }
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: (root.animEnabled && !root.isClosing && ccContainer.panelVisible) ? animStyle.enterDuration : 0
+                            easing.type: animStyle.expoEasing
                         }
                     }
-                ]
+                }
+
+                Behavior on scale {
+                    NumberAnimation {
+                        duration: (root.animEnabled && !root.isClosing && ccContainer.panelVisible) ? animStyle.enterDuration : 0
+                        easing.type: animStyle.expoEasing
+                    }
+                }
 
                 Behavior on opacity {
                     NumberAnimation {
@@ -624,23 +624,28 @@ except Exception:
                 }
 
                 Behavior on height {
-                    enabled: ccContainer.layoutReady && root.animEnabled && !root.isClosing
+                    enabled: root.animEnabled && !root.isClosing
                     NumberAnimation {
                         duration: animStyle.morphDuration
                         easing.type: animStyle.expoEasing
                     }
                 }
 
-                Behavior on border.color {
-                    ColorAnimation {
-                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                        easing.type: animStyle.smoothEasing
-                    }
-                }
-
-                MouseArea {
+                Rectangle {
                     anchors.fill: parent
-                    onClicked: (mouse) => mouse.accepted = true
+                    radius: root.themeRounding
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                    border.width: root.themeBorderSize
+                    border.color: root.editMode ? root.themePrimary : Qt.alpha(root.themePrimary, 0.35)
+                    antialiasing: true
+                    clip: true
+
+                    Behavior on border.color {
+                        ColorAnimation {
+                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                            easing.type: animStyle.smoothEasing
+                        }
+                    }
                 }
 
                 Flickable {
@@ -779,7 +784,7 @@ except Exception:
                                 font.pixelSize: 16
                                 font.weight: Font.Bold
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.75)
+                                styleColor: Qt.rgba(0, 0, 0, 0.85)
                                 elide: Text.ElideRight
                             }
 
@@ -797,7 +802,7 @@ except Exception:
                                     border.width: 1
                                     border.color: root.editMode
                                                   ? root.themePrimary
-                                                  : (editMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.45) : Qt.rgba(1, 1, 1, 0.14))
+                                                  : (editMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.55) : Qt.rgba(255, 255, 255, 0.12))
                                     antialiasing: true
                                     scale: editMouse.pressed ? 0.92 : (editMouse.containsMouse ? 1.05 : 1.0)
 
@@ -865,7 +870,7 @@ except Exception:
                                            ? Qt.rgba(0.93, 0.26, 0.26, 0.32)
                                            : root.themeSurface
                                     border.width: 1
-                                    border.color: pwrMouse.containsMouse ? "#ff6b6b" : Qt.rgba(1, 1, 1, 0.14)
+                                    border.color: pwrMouse.containsMouse ? "#ff6b6b" : Qt.rgba(255, 255, 255, 0.12)
                                     antialiasing: true
                                     scale: pwrMouse.pressed ? 0.92 : (pwrMouse.containsMouse ? 1.05 : 1.0)
 
@@ -920,13 +925,67 @@ except Exception:
                                         }
                                     }
                                 }
+
+                                Rectangle {
+                                    width: 34
+                                    height: 34
+                                    radius: closeBtnMouse.containsMouse ? 14 : 10
+                                    color: closeBtnMouse.containsMouse
+                                           ? Qt.alpha(root.themePrimary, 0.25)
+                                           : root.themeSurface
+                                    border.width: 1
+                                    border.color: closeBtnMouse.containsMouse ? root.themePrimary : Qt.rgba(255, 255, 255, 0.12)
+                                    antialiasing: true
+                                    scale: closeBtnMouse.pressed ? 0.92 : (closeBtnMouse.containsMouse ? 1.05 : 1.0)
+
+                                    Behavior on scale {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+                                    Behavior on border.color {
+                                        ColorAnimation {
+                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                            easing.type: animStyle.smoothEasing
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰅖"
+                                        font.family: root.iconFontFamily
+                                        color: closeBtnMouse.containsMouse ? root.themePrimary : root.themeTextMuted
+                                        font.pixelSize: 14
+                                    }
+
+                                    MouseArea {
+                                        id: closeBtnMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.quitApp()
+                                    }
+                                }
                             }
                         }
 
                         Rectangle {
                             width: parent.width
                             height: 1
-                            color: Qt.rgba(1, 1, 1, 0.10)
+                            color: Qt.rgba(255, 255, 255, 0.12)
                         }
 
                         Flow {
@@ -992,11 +1051,11 @@ except Exception:
                                         }
 
                                         color: {
-                                            if (root.editMode) return Qt.rgba(0.02, 0.02, 0.03, 0.65)
+                                            if (root.editMode) return Qt.rgba(0, 0, 0, 0.52)
                                             if (activeState) {
                                                 return tMouse.containsMouse
-                                                       ? root.mixColor(root.themeBackground, root.themePrimary, 0.28, 0.82)
-                                                       : root.mixColor(root.themeBackground, root.themePrimary, 0.20, 0.74)
+                                                       ? root.mixColor(root.themeBackground, root.themePrimary, 0.25, 0.68)
+                                                       : root.mixColor(root.themeBackground, root.themePrimary, 0.18, 0.60)
                                             }
                                             return (tMouse.containsMouse && !dragItem.Drag.active) ? root.themeSurfaceHover : root.themeSurface
                                         }
@@ -1004,9 +1063,9 @@ except Exception:
                                         border.width: 1
                                         border.color: {
                                             if (toggleDropArea.containsDrag) return root.themePrimary
-                                            if (activeState) return Qt.alpha(root.themePrimary, tMouse.containsMouse ? 0.82 : 0.65)
-                                            if (tMouse.containsMouse) return Qt.rgba(1, 1, 1, 0.24)
-                                            return Qt.rgba(1, 1, 1, 0.12)
+                                            if (activeState) return Qt.alpha(root.themePrimary, tMouse.containsMouse ? 0.80 : 0.60)
+                                            if (tMouse.containsMouse) return Qt.alpha(root.themePrimary, 0.40)
+                                            return Qt.rgba(255, 255, 255, 0.12)
                                         }
 
                                         Behavior on color {
@@ -1046,11 +1105,11 @@ except Exception:
                                                 radius: dragItem.activeState ? 12 : 10
                                                 color: dragItem.activeState
                                                        ? root.themePrimary
-                                                       : Qt.rgba(1, 1, 1, 0.08)
+                                                       : Qt.rgba(255, 255, 255, 0.08)
                                                 border.width: 1
                                                 border.color: dragItem.activeState
-                                                              ? Qt.rgba(1, 1, 1, 0.35)
-                                                              : Qt.rgba(1, 1, 1, 0.12)
+                                                              ? Qt.rgba(255, 255, 255, 0.35)
+                                                              : Qt.rgba(255, 255, 255, 0.12)
                                                 antialiasing: true
                                                 scale: (tMouse.containsMouse && !root.editMode) ? 1.06 : 1.0
 
@@ -1109,7 +1168,7 @@ except Exception:
                                                     elide: Text.ElideRight
                                                     Layout.fillWidth: true
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.80)
                                                 }
 
                                                 Text {
@@ -1121,7 +1180,7 @@ except Exception:
                                                     elide: Text.ElideRight
                                                     Layout.fillWidth: true
                                                     style: Text.Raised
-                                                    styleColor: Qt.rgba(0, 0, 0, 0.6)
+                                                    styleColor: Qt.rgba(0, 0, 0, 0.65)
 
                                                     Behavior on color {
                                                         ColorAnimation {
@@ -1225,7 +1284,7 @@ except Exception:
                                 border.width: 1
                                 border.color: (volMouse.containsMouse || root.isDraggingVolume)
                                               ? Qt.alpha(root.themePrimary, 0.55)
-                                              : Qt.rgba(1, 1, 1, 0.12)
+                                              : Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 Behavior on color {
@@ -1253,11 +1312,11 @@ except Exception:
                                         radius: 8
                                         color: root.volumeMuted
                                                ? Qt.rgba(0.93, 0.26, 0.26, 0.22)
-                                               : (volIconMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(1, 1, 1, 0.08))
+                                               : (volIconMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(255, 255, 255, 0.08))
                                         border.width: 1
                                         border.color: root.volumeMuted
                                                       ? Qt.rgba(1.0, 0.42, 0.42, 0.45)
-                                                      : Qt.rgba(1, 1, 1, 0.12)
+                                                      : Qt.rgba(255, 255, 255, 0.12)
                                         antialiasing: true
                                         scale: volIconMouse.pressed ? 0.92 : (volIconMouse.containsMouse ? 1.06 : 1.0)
 
@@ -1316,9 +1375,9 @@ except Exception:
                                             anchors.verticalCenter: parent.verticalCenter
                                             height: (volMouse.containsMouse || root.isDraggingVolume) ? 10 : 8
                                             radius: height / 2
-                                            color: Qt.rgba(0.02, 0.02, 0.03, 0.65)
+                                            color: Qt.rgba(0, 0, 0, 0.52)
                                             border.width: 1
-                                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                                            border.color: Qt.rgba(255, 255, 255, 0.12)
                                             antialiasing: true
 
                                             Behavior on height {
@@ -1419,7 +1478,7 @@ except Exception:
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.80)
 
                                         Behavior on color {
                                             ColorAnimation {
@@ -1440,7 +1499,7 @@ except Exception:
                                 border.width: 1
                                 border.color: (brightMouse.containsMouse || root.isDraggingBrightness)
                                               ? Qt.alpha(root.themePrimary, 0.55)
-                                              : Qt.rgba(1, 1, 1, 0.12)
+                                              : Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
 
                                 Behavior on color {
@@ -1466,9 +1525,9 @@ except Exception:
                                         width: 30
                                         height: 30
                                         radius: 8
-                                        color: brightIconMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(1, 1, 1, 0.08)
+                                        color: brightIconMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.22) : Qt.rgba(255, 255, 255, 0.08)
                                         border.width: 1
-                                        border.color: Qt.rgba(1, 1, 1, 0.12)
+                                        border.color: Qt.rgba(255, 255, 255, 0.12)
                                         antialiasing: true
                                         scale: brightIconMouse.pressed ? 0.92 : (brightIconMouse.containsMouse ? 1.06 : 1.0)
 
@@ -1522,9 +1581,9 @@ except Exception:
                                             anchors.verticalCenter: parent.verticalCenter
                                             height: (brightMouse.containsMouse || root.isDraggingBrightness) ? 10 : 8
                                             radius: height / 2
-                                            color: Qt.rgba(0.02, 0.02, 0.03, 0.65)
+                                            color: Qt.rgba(0, 0, 0, 0.52)
                                             border.width: 1
-                                            border.color: Qt.rgba(1, 1, 1, 0.08)
+                                            border.color: Qt.rgba(255, 255, 255, 0.12)
                                             antialiasing: true
 
                                             Behavior on height {
@@ -1617,7 +1676,7 @@ except Exception:
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
                                         style: Text.Raised
-                                        styleColor: Qt.rgba(0, 0, 0, 0.7)
+                                        styleColor: Qt.rgba(0, 0, 0, 0.80)
                                     }
                                 }
                             }
@@ -1627,15 +1686,14 @@ except Exception:
                             id: modernMediaCard
                             property bool mediaActive: root.mediaStatus === "Playing" || root.mediaStatus === "Paused"
                             width: parent.width
-                            height: mediaActive ? 80 : 0
+                            height: mediaActive ? 74 : 0
                             opacity: mediaActive ? 1.0 : 0.0
                             scale: mediaActive ? 1.0 : 0.96
                             visible: height > 0.5
-                            radius: Math.max(12, root.themeRounding - 4)
-                            color: mediaCardHover.containsMouse
-                                   ? root.mixColor(root.themeBackground, root.themePrimary, 0.14, 0.72)
-                                   : root.themeSurface
+                            radius: Math.max(10, root.themeRounding - 6)
+                            color: root.themeSurface
                             antialiasing: true
+                            clip: true
 
                             function paintRoundedArt(canvas, img, cornerRadius) {
                                 var ctx = canvas.getContext("2d")
@@ -1694,12 +1752,6 @@ except Exception:
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
-                            Behavior on color {
-                                ColorAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                    easing.type: animStyle.smoothEasing
-                                }
-                            }
 
                             MouseArea {
                                 id: mediaCardHover
@@ -1714,11 +1766,9 @@ except Exception:
                                 visible: false
                                 onStatusChanged: {
                                     bgArtCanvas.requestPaint()
-                                    thumbArtCanvas.requestPaint()
                                 }
                                 onSourceChanged: {
                                     bgArtCanvas.requestPaint()
-                                    thumbArtCanvas.requestPaint()
                                 }
                             }
 
@@ -1726,7 +1776,7 @@ except Exception:
                                 id: bgArtCanvas
                                 anchors.fill: parent
                                 antialiasing: true
-                                opacity: albumArtLoader.status === Image.Ready ? (root.mediaStatus === "Playing" ? 0.24 : 0.14) : 0.0
+                                opacity: albumArtLoader.status === Image.Ready ? 1.0 : 0.0
                                 visible: opacity > 0.01
 
                                 onWidthChanged: requestPaint()
@@ -1735,7 +1785,7 @@ except Exception:
 
                                 Behavior on opacity {
                                     NumberAnimation {
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                         easing.type: animStyle.smoothEasing
                                     }
                                 }
@@ -1747,10 +1797,9 @@ except Exception:
                                 visible: albumArtLoader.status === Image.Ready
                                 antialiasing: true
                                 gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0.0; color: Qt.alpha(root.themeBackground, 0.42) }
-                                    GradientStop { position: 0.58; color: Qt.alpha(root.themeBackground, 0.22) }
-                                    GradientStop { position: 1.0; color: Qt.alpha(root.themeBackground, 0.54) }
+                                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.50) }
+                                    GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.60) }
+                                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.74) }
                                 }
                             }
 
@@ -1760,8 +1809,8 @@ except Exception:
                                 color: "transparent"
                                 border.width: 1
                                 border.color: root.mediaStatus === "Playing"
-                                              ? Qt.alpha(root.themePrimary, mediaCardHover.containsMouse ? 0.72 : 0.52)
-                                              : Qt.alpha(root.themePrimary, mediaCardHover.containsMouse ? 0.42 : 0.26)
+                                              ? Qt.alpha(root.themePrimary, mediaCardHover.containsMouse ? 0.65 : 0.45)
+                                              : Qt.rgba(255, 255, 255, 0.12)
                                 antialiasing: true
                                 z: 5
 
@@ -1775,63 +1824,12 @@ except Exception:
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                anchors.topMargin: 11
-                                anchors.bottomMargin: 11
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                anchors.topMargin: 12
+                                anchors.bottomMargin: 12
                                 spacing: 12
                                 z: 2
-
-                                Item {
-                                    Layout.preferredWidth: 56
-                                    Layout.preferredHeight: 56
-                                    scale: root.mediaStatus === "Playing" ? 1.0 : 0.95
-
-                                    Behavior on scale {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                            easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 13
-                                        color: Qt.alpha(root.themePrimary, 0.16)
-                                        antialiasing: true
-                                        visible: albumArtLoader.status !== Image.Ready
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: "󰝚"
-                                            font.family: root.iconFontFamily
-                                            color: root.themePrimary
-                                            font.pixelSize: 22
-                                        }
-                                    }
-
-                                    Canvas {
-                                        id: thumbArtCanvas
-                                        anchors.fill: parent
-                                        antialiasing: true
-                                        visible: albumArtLoader.status === Image.Ready
-
-                                        onWidthChanged: requestPaint()
-                                        onHeightChanged: requestPaint()
-                                        onPaint: modernMediaCard.paintRoundedArt(thumbArtCanvas, albumArtLoader, 13)
-                                    }
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: 13
-                                        color: "transparent"
-                                        border.width: 1
-                                        border.color: root.mediaStatus === "Playing"
-                                                      ? Qt.alpha(root.themePrimary, 0.55)
-                                                      : Qt.rgba(1, 1, 1, 0.18)
-                                        antialiasing: true
-                                    }
-                                }
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -1879,7 +1877,7 @@ except Exception:
                                             elide: Text.ElideRight
                                             Layout.fillWidth: true
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.65)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.75)
 
                                             Behavior on color {
                                                 ColorAnimation {
@@ -1902,11 +1900,11 @@ except Exception:
                                         anchors.verticalCenter: parent.verticalCenter
                                         color: prevBtnMouse.containsMouse
                                                ? Qt.alpha(root.themePrimary, 0.22)
-                                               : Qt.rgba(1, 1, 1, 0.08)
+                                               : Qt.rgba(0, 0, 0, 0.42)
                                         border.width: 1
                                         border.color: prevBtnMouse.containsMouse
-                                                      ? Qt.alpha(root.themePrimary, 0.55)
-                                                      : Qt.rgba(1, 1, 1, 0.14)
+                                                      ? root.themePrimary
+                                                      : Qt.rgba(255, 255, 255, 0.14)
                                         antialiasing: true
                                         scale: prevBtnMouse.pressed ? 0.90 : (prevBtnMouse.containsMouse ? 1.06 : 1.0)
 
@@ -1960,7 +1958,7 @@ except Exception:
                                         anchors.verticalCenter: parent.verticalCenter
                                         color: playBtnMouse.containsMouse ? Qt.lighter(root.themePrimary, 1.08) : root.themePrimary
                                         border.width: 1
-                                        border.color: Qt.rgba(1, 1, 1, 0.35)
+                                        border.color: Qt.rgba(255, 255, 255, 0.35)
                                         antialiasing: true
                                         scale: playBtnMouse.pressed ? 0.90 : (playBtnMouse.containsMouse ? 1.06 : 1.0)
 
@@ -2007,11 +2005,11 @@ except Exception:
                                         anchors.verticalCenter: parent.verticalCenter
                                         color: nextBtnMouse.containsMouse
                                                ? Qt.alpha(root.themePrimary, 0.22)
-                                               : Qt.rgba(1, 1, 1, 0.08)
+                                               : Qt.rgba(0, 0, 0, 0.42)
                                         border.width: 1
                                         border.color: nextBtnMouse.containsMouse
-                                                      ? Qt.alpha(root.themePrimary, 0.55)
-                                                      : Qt.rgba(1, 1, 1, 0.14)
+                                                      ? root.themePrimary
+                                                      : Qt.rgba(255, 255, 255, 0.14)
                                         antialiasing: true
                                         scale: nextBtnMouse.pressed ? 0.90 : (nextBtnMouse.containsMouse ? 1.06 : 1.0)
 
@@ -2091,7 +2089,7 @@ except Exception:
                                 Rectangle {
                                     width: parent.width
                                     height: 1
-                                    color: Qt.rgba(1, 1, 1, 0.10)
+                                    color: Qt.rgba(255, 255, 255, 0.12)
                                 }
 
                                 Text {
@@ -2132,7 +2130,7 @@ except Exception:
                                             radius: Math.max(10, root.themeRounding - 6)
                                             color: addMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface
                                             border.width: 1
-                                            border.color: addMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.5) : Qt.rgba(1, 1, 1, 0.12)
+                                            border.color: addMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.5) : Qt.rgba(255, 255, 255, 0.12)
                                             antialiasing: true
                                             scale: addMouse.pressed ? 0.97 : (addMouse.containsMouse ? 1.015 : 1.0)
 
@@ -2165,7 +2163,7 @@ except Exception:
                                                     Layout.preferredWidth: 34
                                                     Layout.preferredHeight: 34
                                                     radius: 9
-                                                    color: Qt.rgba(1, 1, 1, 0.08)
+                                                    color: Qt.rgba(255, 255, 255, 0.08)
                                                     antialiasing: true
 
                                                     Text {

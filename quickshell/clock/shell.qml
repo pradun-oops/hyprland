@@ -4,6 +4,7 @@ import Quickshell.Io
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Effects
 
 Scope {
     id: root
@@ -20,6 +21,7 @@ Scope {
 
     property int themeRounding: 22
     property int themeBorderSize: 2
+    property real themeBgAlpha: 0.1
     property bool animEnabled: true
     property int animDuration: 220
 
@@ -63,16 +65,20 @@ Scope {
         return Qt.rgba(r, g, b, alphaVal)
     }
 
-    property color clockDigitColor: mixColor("#FFFFFF", themePrimary, 0.38, 1.0)
-    property color clockAccentColor: Qt.lighter(themePrimary, 1.08)
-    property color clockOutlineColor: Qt.rgba(0.03, 0.035, 0.05, 0.88)
-    property color clockShadowColor: Qt.rgba(0.02, 0.025, 0.04, 0.62)
+    readonly property color glassBaseFill: mixColor(root.themeBackground, root.themePrimary, 0.18, 0.34)
+    readonly property color glassAccentFill: mixColor(root.themeBackground, root.themePrimary, 0.36, 0.42)
+    readonly property color glassTopBend: mixColor("#FFFFFF", root.themePrimary, 0.42, 0.72)
+    readonly property color glassBottomBend: Qt.alpha(root.themePrimary, 0.55)
+    readonly property color glassSpecularRim: Qt.alpha(root.themePrimary, 0.78)
+    readonly property color glassAccentRim: Qt.lighter(root.themePrimary, 1.15)
+    readonly property color clockShadowTint: Qt.rgba(0, 0, 0, 0.45)
 
     QtObject {
         id: animStyle
         property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
         property int enterDuration: Math.round(base * 1.35)
         property int exitDuration: Math.round(base * 1.05)
+        property int animDuration: base
         property int morphDuration: Math.round(base * 1.25)
         property int fadeDuration: Math.round(base * 0.85)
         property int microDuration: Math.round(base * 0.65)
@@ -156,6 +162,11 @@ Scope {
                     let hex = "#" + match[1]
                     root.themeBorder = hex
                     root.themePrimary = hex
+                }
+                let bgMatch = content.match(/background\s*=\s*"rgba?\(([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}\)"/) ||
+                              content.match(/background\s*=\s*"#([a-fA-F0-9]{6})[a-fA-F0-9]{0,2}"/)
+                if (bgMatch && bgMatch[1]) {
+                    root.themeBackground = "#" + bgMatch[1]
                 }
             } catch (e) {}
         }
@@ -424,6 +435,152 @@ Scope {
         running: true
         repeat: true
         onTriggered: root.fetchWeather()
+    }
+
+    component GlassGlyph : Item {
+        id: glyphRoot
+        property string textValue: ""
+        property int pixelSize: 312
+        property int fontWeight: Font.Bold
+        property real letterSpacing: 0
+        property string customFontFamily: root.fontFamily
+        property bool isAccent: false
+        property real pulseOpacity: 1.0
+        property bool animateSize: false
+
+        readonly property int bendBandHeight: Math.max(5, Math.round(pixelSize * 0.055))
+        readonly property int rimThickness: Math.max(1.5, Math.round(pixelSize * 0.006))
+
+        implicitWidth: baseShadow.implicitWidth
+        implicitHeight: baseShadow.implicitHeight
+        opacity: pulseOpacity
+
+        Text {
+            id: baseShadow
+            x: 0
+            y: Math.max(3, Math.round(glyphRoot.pixelSize * 0.016))
+            text: glyphRoot.textValue
+            color: root.clockShadowTint
+            font.family: glyphRoot.customFontFamily
+            font.pixelSize: glyphRoot.pixelSize
+            font.weight: glyphRoot.fontWeight
+            font.letterSpacing: glyphRoot.letterSpacing
+
+            Behavior on font.pixelSize {
+                enabled: glyphRoot.animateSize && root.animEnabled && !resizeArea.isResizing && !resizeArea.committing
+                NumberAnimation {
+                    duration: animStyle.morphDuration
+                    easing.type: animStyle.expoEasing
+                }
+            }
+        }
+
+        Item {
+            id: glassBody
+            anchors.fill: parent
+            layer.enabled: true
+            layer.smooth: true
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: glyphMask
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                color: glyphRoot.isAccent ? root.glassAccentFill : root.glassBaseFill
+
+                Behavior on color {
+                    ColorAnimation {
+                        duration: root.animEnabled ? animStyle.fadeDuration : 0
+                        easing.type: animStyle.smoothEasing
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: glyphRoot.isAccent
+                               ? Qt.alpha(root.themePrimary, 0.42)
+                               : Qt.rgba(1.0, 1.0, 1.0, 0.34)
+                    }
+                    GradientStop {
+                        position: 0.24
+                        color: glyphRoot.isAccent
+                               ? Qt.alpha(root.themePrimary, 0.14)
+                               : Qt.alpha(root.themePrimary, 0.10)
+                    }
+                    GradientStop {
+                        position: 0.65
+                        color: "transparent"
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: Qt.alpha(root.themePrimary, 0.22)
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                y: Math.round(parent.height * 0.12)
+                height: glyphRoot.bendBandHeight
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.5; color: root.glassTopBend }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                y: Math.round(parent.height * 0.78)
+                height: glyphRoot.bendBandHeight
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.5; color: root.glassBottomBend }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+        }
+
+        Text {
+            id: glyphMask
+            anchors.fill: parent
+            visible: false
+            layer.enabled: true
+            layer.smooth: true
+            text: glyphRoot.textValue
+            color: "#FFFFFF"
+            font.family: glyphRoot.customFontFamily
+            font.pixelSize: baseShadow.font.pixelSize
+            font.weight: glyphRoot.fontWeight
+            font.letterSpacing: glyphRoot.letterSpacing
+        }
+
+        Text {
+            id: glassEdgeRim
+            anchors.fill: parent
+            text: glyphRoot.textValue
+            color: "transparent"
+            font.family: glyphRoot.customFontFamily
+            font.pixelSize: baseShadow.font.pixelSize
+            font.weight: glyphRoot.fontWeight
+            font.letterSpacing: glyphRoot.letterSpacing
+            style: Text.Outline
+            styleColor: glyphRoot.isAccent ? root.glassAccentRim : root.glassSpecularRim
+
+            Behavior on styleColor {
+                ColorAnimation {
+                    duration: root.animEnabled ? animStyle.fadeDuration : 0
+                    easing.type: animStyle.smoothEasing
+                }
+            }
+        }
     }
 
     Variants {
@@ -714,24 +871,24 @@ Scope {
 
                         Text {
                             text: root.currentDateLine
-                            color: "#FFFFFF"
+                            color: root.themeText
                             font.family: root.fontFamily
                             font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.11))
                             font.weight: Font.Bold
                             font.letterSpacing: 0.5
                             style: Text.Outline
-                            styleColor: root.clockOutlineColor
+                            styleColor: Qt.alpha(root.themeBackground, 0.75)
                         }
 
                         Text {
                             visible: root.weatherTemp !== ""
                             text: "•"
-                            color: root.clockAccentColor
+                            color: root.themePrimary
                             font.family: root.fontFamily
                             font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.11))
                             font.weight: Font.Black
                             style: Text.Outline
-                            styleColor: root.clockOutlineColor
+                            styleColor: Qt.alpha(root.themeBackground, 0.75)
 
                             Behavior on color {
                                 ColorAnimation {
@@ -747,11 +904,11 @@ Scope {
 
                             Text {
                                 text: root.weatherIcon
-                                color: root.clockAccentColor
+                                color: root.themePrimary
                                 font.family: root.iconFontFamily
                                 font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.105))
                                 style: Text.Outline
-                                styleColor: root.clockOutlineColor
+                                styleColor: Qt.alpha(root.themeBackground, 0.75)
 
                                 Behavior on color {
                                     ColorAnimation {
@@ -763,12 +920,12 @@ Scope {
 
                             Text {
                                 text: root.weatherTemp
-                                color: "#FFFFFF"
+                                color: root.themeText
                                 font.family: root.fontFamily
                                 font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.11))
                                 font.weight: Font.Bold
                                 style: Text.Outline
-                                styleColor: root.clockOutlineColor
+                                styleColor: Qt.alpha(root.themeBackground, 0.75)
                             }
                         }
                     }
@@ -777,169 +934,51 @@ Scope {
                         Layout.alignment: Qt.AlignHCenter
                         spacing: 4
 
-                        Item {
-                            implicitWidth: hourText.implicitWidth
-                            implicitHeight: hourText.implicitHeight
-
-                            Text {
-                                x: 0
-                                y: 7
-                                text: root.currentHour
-                                color: root.clockShadowColor
-                                font.family: root.fontFamily
-                                font.pixelSize: root.clockFontSize
-                                font.weight: Font.Bold
-                                font.letterSpacing: -Math.round(root.clockFontSize * 0.025)
-                            }
-
-                            Text {
-                                id: hourText
-                                text: root.currentHour
-                                color: root.clockDigitColor
-                                font.family: root.fontFamily
-                                font.pixelSize: root.clockFontSize
-                                font.weight: Font.Bold
-                                font.letterSpacing: -Math.round(root.clockFontSize * 0.025)
-                                style: Text.Outline
-                                styleColor: root.clockOutlineColor
-
-                                Behavior on font.pixelSize {
-                                    enabled: root.animEnabled && !resizeArea.isResizing && !resizeArea.committing
-                                    NumberAnimation {
-                                        duration: animStyle.morphDuration
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                            }
+                        GlassGlyph {
+                            textValue: root.currentHour
+                            pixelSize: root.clockFontSize
+                            fontWeight: Font.Bold
+                            letterSpacing: -Math.round(root.clockFontSize * 0.025)
+                            animateSize: true
                         }
 
-                        Item {
-                            implicitWidth: colonText.implicitWidth
-                            implicitHeight: colonText.implicitHeight
+                        GlassGlyph {
+                            id: colonGlyph
+                            textValue: ":"
+                            pixelSize: Math.round(root.clockFontSize * 0.90)
+                            fontWeight: Font.Bold
+                            isAccent: true
                             Layout.alignment: Qt.AlignVCenter
                             Layout.bottomMargin: Math.round(root.clockFontSize * 0.08)
 
-                            Text {
-                                x: 0
-                                y: 7
-                                text: ":"
-                                color: root.clockShadowColor
-                                opacity: colonText.opacity
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.round(root.clockFontSize * 0.90)
-                                font.weight: Font.Bold
-                            }
+                            property real pulseVal: 1.0
+                            pulseOpacity: pulseVal
 
-                            Text {
-                                id: colonText
-                                text: ":"
-                                color: root.clockAccentColor
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.round(root.clockFontSize * 0.90)
-                                font.weight: Font.Bold
-                                style: Text.Outline
-                                styleColor: root.clockOutlineColor
-
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-
-                                SequentialAnimation on opacity {
-                                    running: true
-                                    loops: Animation.Infinite
-                                    NumberAnimation { to: 0.65; duration: 1000; easing.type: Easing.InOutSine }
-                                    NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutSine }
-                                }
+                            SequentialAnimation on pulseVal {
+                                running: true
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.65; duration: 1000; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: 1.0; duration: 1000; easing.type: Easing.InOutSine }
                             }
                         }
 
-                        Item {
-                            implicitWidth: minuteText.implicitWidth
-                            implicitHeight: minuteText.implicitHeight
-
-                            Text {
-                                x: 0
-                                y: 7
-                                text: root.currentMinute
-                                color: root.clockShadowColor
-                                font.family: root.fontFamily
-                                font.pixelSize: root.clockFontSize
-                                font.weight: Font.Bold
-                                font.letterSpacing: -Math.round(root.clockFontSize * 0.025)
-                            }
-
-                            Text {
-                                id: minuteText
-                                text: root.currentMinute
-                                color: root.clockDigitColor
-                                font.family: root.fontFamily
-                                font.pixelSize: root.clockFontSize
-                                font.weight: Font.Bold
-                                font.letterSpacing: -Math.round(root.clockFontSize * 0.025)
-                                style: Text.Outline
-                                styleColor: root.clockOutlineColor
-
-                                Behavior on font.pixelSize {
-                                    enabled: root.animEnabled && !resizeArea.isResizing && !resizeArea.committing
-                                    NumberAnimation {
-                                        duration: animStyle.morphDuration
-                                        easing.type: animStyle.expoEasing
-                                    }
-                                }
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                            }
+                        GlassGlyph {
+                            textValue: root.currentMinute
+                            pixelSize: root.clockFontSize
+                            fontWeight: Font.Bold
+                            letterSpacing: -Math.round(root.clockFontSize * 0.025)
+                            animateSize: true
                         }
 
-                        Item {
-                            implicitWidth: periodText.implicitWidth
-                            implicitHeight: periodText.implicitHeight
+                        GlassGlyph {
+                            textValue: root.currentPeriod
+                            pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.12))
+                            fontWeight: Font.Black
+                            letterSpacing: 1.4
+                            isAccent: true
                             Layout.alignment: Qt.AlignBottom
                             Layout.bottomMargin: Math.round(root.clockFontSize * 0.19)
                             Layout.leftMargin: 6
-
-                            Text {
-                                x: 0
-                                y: 3
-                                text: root.currentPeriod
-                                color: root.clockShadowColor
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.12))
-                                font.weight: Font.Black
-                                font.letterSpacing: 1.4
-                            }
-
-                            Text {
-                                id: periodText
-                                text: root.currentPeriod
-                                color: root.clockAccentColor
-                                font.family: root.fontFamily
-                                font.pixelSize: Math.max(20, Math.round(root.clockFontSize * 0.12))
-                                font.weight: Font.Black
-                                font.letterSpacing: 1.4
-                                style: Text.Outline
-                                styleColor: root.clockOutlineColor
-
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: root.animEnabled ? animStyle.fadeDuration : 0
-                                        easing.type: animStyle.smoothEasing
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -1039,7 +1078,7 @@ Scope {
                 height: 26
                 width: resizeBadgeRow.implicitWidth + 18
                 radius: 13
-                color: Qt.rgba(0.05, 0.055, 0.07, 0.88)
+                color: Qt.alpha(root.themeBackground, 0.88)
                 border.width: 1
                 border.color: root.themePrimary
                 opacity: resizeArea.isResizing ? 1.0 : 0.0
@@ -1084,7 +1123,7 @@ Scope {
                 height: 32
                 width: depthToggleRow.implicitWidth + 24
                 radius: 16
-                color: Qt.rgba(0.05, 0.055, 0.07, 0.88)
+                color: Qt.alpha(root.themeBackground, 0.88)
                 border.width: 1
                 border.color: (depthToggleMouse.containsMouse || modeBtnMouse.containsMouse || depthSliderMouse.containsMouse || depthSliderMouse.pressed)
                               ? root.themePrimary
