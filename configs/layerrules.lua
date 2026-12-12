@@ -51,4 +51,7 @@ apply_blur({
     "qs-rgbcontrol-modal",
     "qs-depth-clock",
     "qs-circle-search",
+    "qs-context-menu",
+    "qs-desktop-catcher",
+    "qs-context-backdrop",
 }, 0.05)

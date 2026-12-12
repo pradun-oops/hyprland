@@ -10,17 +10,21 @@ ShellRoot {
         source: "dock/shell.qml"
     }
 
-    // Loader {
+    //  Loader {
     //     source: "desktop/shell.qml"
-    // }   
+    // }      
 
     // Loader {
     //     source: "player/shell.qml"
     // } 
 
-     Loader {
-        source: "clock/shell.qml"
-    } 
+    // Loader {
+    //     source: "clock/shell.qml"
+    // }
+
+    Loader {
+        source: "desktopCatcher/shell.qml"
+    }  
 
     Loader {
         source: "brightness/shell.qml"

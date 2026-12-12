@@ -77,6 +77,9 @@ if hl.plugin.hyprglass then
         "qs-power-menu",
         "qs-depth-clock",
         "qs-circle-search",
+        "qs-context-menu",
+        "qs-desktop-catcher",
+        "qs-context-backdrop",
     }
 
     for _, layer in ipairs(liquid_layers) do

@@ -12,9 +12,9 @@ Scope {
     property string fontFamily: "Adwaita Sans"
     property string iconFontFamily: "Symbols Nerd Font, FiraCode Nerd Font, JetBrainsMono Nerd Font, sans-serif"
 
-    property color themeBorder: "#ffffff"
-    property color themePrimary: "#ffffff"
-    property color themeText: "#ffffff"
+    property color themeBorder: "#ffb3af"
+    property color themePrimary: "#ffb3af"
+    property color themeText: "#FFFFFF"
     property color themeTextMuted: "#D4D4D8"
 
     property int themeRounding: 22
@@ -23,17 +23,20 @@ Scope {
     property bool animEnabled: true
     property int animDuration: 220
 
-    property color themeBackground: "#141416"
-    property color themeSurface: Qt.rgba(1.0, 1.0, 1.0, 0.08)
+    property color themeBackground: "#0d0e11"
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
+    property string lastSavedJson: ""
 
     QtObject {
         id: style
-        property int animDuration: root.animDuration > 0 ? Math.min(root.animDuration, 240) : 200
-        property int fadeDuration: 180
-        property var smoothEasing: Easing.OutCubic
-        property var fadeEasing: Easing.OutCubic
-        property var bounceEasing: Easing.OutBack
-        property real overshoot: 1.25
+        property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
+        property int animDuration: base
+        property int fadeDuration: Math.round(base * 0.85)
+        property int microDuration: Math.round(base * 0.65)
+        property int scaleDuration: Math.round(base * 1.1)
+        property var smoothEasing: Easing.OutQuint
+        property var fadeEasing: Easing.OutQuint
+        property var expoEasing: Easing.OutExpo
     }
 
     function mixColor(c1, c2, ratio, alphaVal) {
@@ -71,12 +74,16 @@ Scope {
             try {
                 let content = text().trim()
                 if (content !== "") {
+                    if (root.lastSavedJson !== "" && content === root.lastSavedJson) {
+                        return
+                    }
                     let apps = JSON.parse(content)
                     if (apps && Array.isArray(apps) && apps.length > 0) {
                         pinnedAppsModel.clear()
                         for (let i = 0; i < apps.length; i++) {
                             pinnedAppsModel.append(apps[i])
                         }
+                        root.lastSavedJson = content
                         return
                     }
                 }
@@ -114,6 +121,7 @@ Scope {
             })
         }
         let jsonStr = JSON.stringify(apps)
+        root.lastSavedJson = jsonStr
 
         saveProcess.running = false
         saveProcess.command = [
@@ -320,18 +328,24 @@ Scope {
                 interval: 650
                 repeat: false
                 onTriggered: {
-                    if (!dockWindow.anyHovered) {
+                    if (!dockWindow.anyHovered && !dockWindow.isDraggingAny) {
                         dockWindow.dockLatchedOpen = false
                     }
                 }
             }
 
-            property bool dockShouldBeVisible: dockPinnedOpen || dockLatchedOpen || !isOverlapped
+            property bool isDraggingAny: false
+            property int dragSourceIndex: -1
+            property int dragTargetIndex: -1
+            property real dragPointerX: 0
+            property real dragGrabOffsetX: 28
+            property var draggedAppData: null
+
+            property bool dockShouldBeVisible: dockPinnedOpen || dockLatchedOpen || isDraggingAny || !isOverlapped
             property var runningClients: []
             property string focusedClass: ""
             property var unpinnedApps: []
 
-            property bool isDraggingAny: false
             property real lastHoveredX: -1
 
             readonly property int totalSlotCount: 1 + pinnedAppsModel.count + dockWindow.unpinnedApps.length
@@ -347,6 +361,20 @@ Scope {
                 NumberAnimation {
                     duration: root.animEnabled ? 150 : 0
                     easing.type: style.smoothEasing
+                }
+            }
+
+            function finishDrag(commit) {
+                if (!dockWindow.isDraggingAny) return
+                let from = dockWindow.dragSourceIndex
+                let to = dockWindow.dragTargetIndex
+                dockWindow.isDraggingAny = false
+                dockWindow.dragSourceIndex = -1
+                dockWindow.dragTargetIndex = -1
+                dockWindow.draggedAppData = null
+                if (commit && from !== to && from >= 0 && to >= 0 && from < pinnedAppsModel.count && to < pinnedAppsModel.count) {
+                    pinnedAppsModel.move(from, to, 1)
+                    root.savePinnedApps()
                 }
             }
 
@@ -447,32 +475,6 @@ Scope {
                 launchProcess.running = true
             }
 
-            function commitDragOrder(vModel) {
-                let newOrder = []
-                for (let i = 0; i < vModel.items.count; i++) {
-                    let m = vModel.items.get(i).model
-                    newOrder.push({
-                        name: m.name,
-                        iconName: m.iconName,
-                        cmd: m.cmd,
-                        wmClass: m.wmClass,
-                        process: m.process,
-                        filePath: m.filePath || ""
-                    })
-                }
-                pinnedAppsModel.clear()
-                for (let i = 0; i < newOrder.length; i++) {
-                    pinnedAppsModel.append(newOrder[i])
-                }
-                root.savePinnedApps()
-            }
-
-            Timer {
-                id: persistTimer
-                interval: 50
-                onTriggered: dockWindow.commitDragOrder(visualModel)
-            }
-
             Process {
                 id: clientProcess
                 stdout: StdioCollector {
@@ -517,13 +519,21 @@ Scope {
                             }
                             dockWindow.unpinnedApps = unpinned
 
-                            if (data.pinned_resolved && Array.isArray(data.pinned_resolved)) {
+                            if (!dockWindow.isDraggingAny && data.pinned_resolved && Array.isArray(data.pinned_resolved)) {
                                 for (let i = 0; i < data.pinned_resolved.length; i++) {
                                     let pRes = data.pinned_resolved[i]
-                                    if (i < pinnedAppsModel.count) {
-                                        let item = pinnedAppsModel.get(i)
-                                        if (pRes.iconName && pRes.iconName.startsWith("/") && item.iconName !== pRes.iconName) {
-                                            pinnedAppsModel.setProperty(i, "iconName", pRes.iconName)
+                                    if (!pRes.iconName || !pRes.iconName.startsWith("/")) continue
+                                    let rClass = (pRes.wmClass || "").toLowerCase()
+                                    let rCmd = (pRes.cmd || "").toLowerCase()
+                                    for (let j = 0; j < pinnedAppsModel.count; j++) {
+                                        let item = pinnedAppsModel.get(j)
+                                        let pClass = (item.wmClass || "").toLowerCase()
+                                        let pCmd = (item.cmd || "").toLowerCase()
+                                        if ((rClass && pClass && rClass === pClass) || (rCmd && pCmd && rCmd === pCmd)) {
+                                            if (item.iconName !== pRes.iconName) {
+                                                pinnedAppsModel.setProperty(j, "iconName", pRes.iconName)
+                                            }
+                                            break
                                         }
                                     }
                                 }
@@ -835,11 +845,12 @@ except Exception:
                     id: sharedTooltip
                     height: 28
                     width: tooltipLabel.implicitWidth + 22
-                    radius: 9
-                    color: Qt.alpha(root.themeBackground, 0.42)
+                    radius: 10
+                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                     border.width: 1
-                    border.color: Qt.alpha(root.themePrimary, 0.45)
+                    border.color: Qt.alpha(root.themePrimary, 0.42)
                     antialiasing: true
+                    clip: true
                     z: 30
 
                     anchors.bottom: dockContainer.top
@@ -849,9 +860,30 @@ except Exception:
                     x: Math.max(8, Math.min(targetX, rootContainer.width - width - 8))
                     Behavior on x { NumberAnimation { duration: 130; easing.type: style.fadeEasing } }
 
-                    visible: dockWindow.activeTooltipText !== "" && dockWindow.dockShouldBeVisible
+                    visible: dockWindow.activeTooltipText !== "" && dockWindow.dockShouldBeVisible && !dockWindow.isDraggingAny
                     opacity: visible ? 1.0 : 0.0
                     Behavior on opacity { NumberAnimation { duration: 130; easing.type: style.fadeEasing } }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        antialiasing: true
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.16) }
+                            GradientStop { position: 0.45; color: Qt.rgba(1.0, 1.0, 1.0, 0.02) }
+                            GradientStop { position: 1.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.07) }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        radius: Math.max(0, parent.radius - 1)
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                        antialiasing: true
+                    }
 
                     Text {
                         id: tooltipLabel
@@ -862,11 +894,11 @@ except Exception:
                         font.pixelSize: 11
                         font.weight: Font.Bold
                         style: Text.Raised
-                        styleColor: Qt.rgba(0, 0, 0, 0.8)
+                        styleColor: Qt.rgba(0, 0, 0, 0.85)
                     }
                 }
 
-                Rectangle {
+                Item {
                     id: dockContainer
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
@@ -882,30 +914,165 @@ except Exception:
 
                     width: masterDockLayout.implicitWidth + 26 + (dockWindow.activeZoomIntensity * 8)
                     height: dockWindow.baseDockHeight + (dockWindow.maxDockZoomHeight - dockWindow.baseDockHeight) * dockWindow.activeZoomIntensity
-                    radius: root.themeRounding + (dockWindow.activeZoomIntensity * 3)
-                    color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
-                    border.width: root.themeBorderSize
-                    border.color: dockWindow.dockPinnedOpen ? root.themePrimary : (dockWindow.activeZoomIntensity > 0.01 ? Qt.alpha(root.themePrimary, 0.62) : Qt.alpha(root.themePrimary, 0.40))
-                    antialiasing: true
 
-                    Behavior on color {
-                        ColorAnimation {
-                            duration: style.fadeDuration
-                            easing.type: style.fadeEasing
-                        }
-                    }
-                    Behavior on border.color {
-                        ColorAnimation {
-                            duration: style.fadeDuration
-                            easing.type: style.fadeEasing
-                        }
-                    }
+                    property real currentRadius: root.themeRounding + (dockWindow.activeZoomIntensity * 3)
+                    property real localLightX: dockWindow.lastHoveredX >= 0 ? (dockWindow.lastHoveredX - dockContainer.x) : (dockContainer.width / 2)
+                    property real causticStrength: dockWindow.isDraggingAny ? 0.95 : (dockWindow.activeZoomIntensity * 0.85)
 
                     opacity: dockWindow.dockShouldBeVisible ? 1.0 : 0.0
                     Behavior on opacity {
                         NumberAnimation {
                             duration: root.animEnabled ? style.fadeDuration : 0
                             easing.type: style.fadeEasing
+                        }
+                    }
+
+                    Rectangle {
+                        id: dockGlassSurface
+                        anchors.fill: parent
+                        radius: dockContainer.currentRadius
+                        color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
+                        border.width: root.themeBorderSize
+                        border.color: dockWindow.dockPinnedOpen
+                                      ? root.themePrimary
+                                      : ((dockWindow.activeZoomIntensity > 0.01 || dockWindow.isDraggingAny)
+                                         ? Qt.alpha(root.themePrimary, 0.55)
+                                         : Qt.alpha(root.themePrimary, 0.35))
+                        antialiasing: true
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: root.animEnabled ? style.fadeDuration : 0
+                                easing.type: style.fadeEasing
+                            }
+                        }
+                        Behavior on border.color {
+                            ColorAnimation {
+                                duration: root.animEnabled ? style.fadeDuration : 0
+                                easing.type: style.fadeEasing
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            antialiasing: true
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.17) }
+                                GradientStop { position: 0.18; color: Qt.rgba(1.0, 1.0, 1.0, 0.05) }
+                                GradientStop { position: 0.52; color: Qt.rgba(1.0, 1.0, 1.0, 0.0) }
+                                GradientStop { position: 0.86; color: Qt.rgba(0.0, 0.0, 0.0, 0.08) }
+                                GradientStop { position: 1.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.09) }
+                            }
+                        }
+
+                        Rectangle {
+                            id: causticLensBand
+                            anchors.fill: parent
+                            radius: parent.radius
+                            opacity: dockContainer.causticStrength
+                            antialiasing: true
+
+                            property real cx: Math.max(0.0, Math.min(1.0, dockContainer.localLightX / Math.max(1, width)))
+                            property real p0: Math.max(0.0, cx - 0.22)
+                            property real p1: Math.max(p0, cx - 0.09)
+                            property real p2: Math.max(p1, Math.min(1.0, cx))
+                            property real p3: Math.max(p2, Math.min(1.0, cx + 0.09))
+                            property real p4: Math.max(p3, Math.min(1.0, cx + 0.22))
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: root.animEnabled ? style.fadeDuration : 0
+                                    easing.type: style.fadeEasing
+                                }
+                            }
+
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: causticLensBand.p0; color: "transparent" }
+                                GradientStop { position: causticLensBand.p1; color: Qt.alpha(root.themePrimary, 0.08) }
+                                GradientStop { position: causticLensBand.p2; color: Qt.rgba(1.0, 1.0, 1.0, 0.11) }
+                                GradientStop { position: causticLensBand.p3; color: Qt.alpha(root.themePrimary, 0.08) }
+                                GradientStop { position: causticLensBand.p4; color: "transparent" }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.topMargin: root.themeBorderSize
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: parent.radius
+                            anchors.rightMargin: parent.radius
+                            height: 1
+                            antialiasing: true
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: "transparent" }
+                                GradientStop { position: 0.25; color: Qt.rgba(1.0, 1.0, 1.0, 0.28) }
+                                GradientStop { position: 0.5; color: Qt.rgba(1.0, 1.0, 1.0, 0.42) }
+                                GradientStop { position: 0.75; color: Qt.rgba(1.0, 1.0, 1.0, 0.28) }
+                                GradientStop { position: 1.0; color: "transparent" }
+                            }
+                        }
+
+                        Rectangle {
+                            id: causticTopLine
+                            anchors.top: parent.top
+                            anchors.topMargin: root.themeBorderSize
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: parent.radius
+                            anchors.rightMargin: parent.radius
+                            height: 2
+                            opacity: dockContainer.causticStrength
+                            antialiasing: true
+
+                            property real rawCx: (dockContainer.localLightX - dockGlassSurface.radius) / Math.max(1, width)
+                            property real cx: Math.max(0.18, Math.min(0.82, rawCx))
+
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: root.animEnabled ? style.microDuration : 0
+                                    easing.type: style.fadeEasing
+                                }
+                            }
+
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: causticTopLine.cx - 0.18; color: "transparent" }
+                                GradientStop { position: causticTopLine.cx - 0.08; color: Qt.alpha(root.themePrimary, 0.42) }
+                                GradientStop { position: causticTopLine.cx; color: Qt.rgba(1.0, 1.0, 1.0, 0.68) }
+                                GradientStop { position: causticTopLine.cx + 0.08; color: Qt.alpha(root.themePrimary, 0.42) }
+                                GradientStop { position: causticTopLine.cx + 0.18; color: "transparent" }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: root.themeBorderSize
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: parent.radius
+                            anchors.rightMargin: parent.radius
+                            height: 1
+                            antialiasing: true
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: "transparent" }
+                                GradientStop { position: 0.5; color: Qt.rgba(1.0, 1.0, 1.0, 0.18) }
+                                GradientStop { position: 1.0; color: "transparent" }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: root.themeBorderSize
+                            radius: Math.max(0, parent.radius - root.themeBorderSize)
+                            color: "transparent"
+                            border.width: 1
+                            border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                            antialiasing: true
                         }
                     }
 
@@ -939,7 +1106,7 @@ except Exception:
 
                         Item {
                             id: launcherSlot
-                            
+
                             property real stableCenterX: dockWindow.getStableItemCenterX("launcher", 0)
 
                             Layout.preferredWidth: dockWindow.baseSlotWidth
@@ -957,33 +1124,50 @@ except Exception:
 
                                 Behavior on scale {
                                     NumberAnimation {
-                                        duration: 150
+                                        duration: root.animEnabled ? style.scaleDuration : 0
                                         easing.type: style.smoothEasing
                                     }
                                 }
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: 14
+                                    radius: launcherMouse.containsMouse ? 15 : 13
                                     color: launcherMouse.containsMouse
-                                           ? Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                                           ? Qt.alpha(root.themePrimary, 0.22)
                                            : root.themeSurface
-                                    border.width: 1
+                                    border.width: launcherMouse.containsMouse ? 1.5 : 1
                                     border.color: launcherMouse.containsMouse
                                                   ? root.themePrimary
                                                   : Qt.rgba(1.0, 1.0, 1.0, 0.14)
                                     antialiasing: true
 
+                                    Behavior on radius {
+                                        NumberAnimation {
+                                            duration: root.animEnabled ? style.microDuration : 0
+                                            easing.type: style.smoothEasing
+                                        }
+                                    }
                                     Behavior on color {
                                         ColorAnimation {
-                                            duration: style.fadeDuration
+                                            duration: root.animEnabled ? style.fadeDuration : 0
                                             easing.type: style.fadeEasing
                                         }
                                     }
                                     Behavior on border.color {
                                         ColorAnimation {
-                                            duration: style.fadeDuration
+                                            duration: root.animEnabled ? style.fadeDuration : 0
                                             easing.type: style.fadeEasing
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: parent.radius
+                                        antialiasing: true
+                                        gradient: Gradient {
+                                            GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.14) }
+                                            GradientStop { position: 0.45; color: "transparent" }
+                                            GradientStop { position: 1.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.05) }
                                         }
                                     }
 
@@ -1016,7 +1200,7 @@ except Exception:
                                     root.exec("quickshell -c ~/.config/hypr/quickshell/drawer/")
                                 }
                                 onContainsMouseChanged: {
-                                    if (containsMouse) {
+                                    if (containsMouse && !dockWindow.isDraggingAny) {
                                         dockWindow.activeTooltipX = launcherSlot.stableCenterX
                                         dockWindow.activeTooltipText = "App Drawer"
                                     } else if (dockWindow.activeTooltipText === "App Drawer") {
@@ -1027,225 +1211,318 @@ except Exception:
                         }
 
                         Rectangle {
-                            Layout.preferredWidth: 1.5
+                            Layout.preferredWidth: 1
                             Layout.preferredHeight: 36 + (dockWindow.activeZoomIntensity * 6)
                             radius: 1
-                            color: Qt.alpha(root.themePrimary, 0.28)
+                            color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
                             visible: pinnedAppsModel.count > 0 || dockWindow.unpinnedApps.length > 0
                             Layout.leftMargin: 2
                             Layout.rightMargin: 2
                             antialiasing: true
                         }
 
-                        Row {
-                            id: pinnedRowContainer
-                            spacing: 6
+                        Item {
+                            id: pinnedRowWrapper
+                            Layout.preferredWidth: pinnedRowContainer.implicitWidth
+                            Layout.preferredHeight: 66
                             visible: pinnedAppsModel.count > 0
 
-                            Repeater {
-                                id: visualModel
-                                model: pinnedAppsModel
+                            Row {
+                                id: pinnedRowContainer
+                                spacing: 6
+                                height: 66
+                                z: 5
 
-                                delegate: DropArea {
-                                    id: delegateRoot
-                                    keys: ["app"]
-                                    property int visualIndex: index
+                                Repeater {
+                                    id: visualModel
+                                    model: pinnedAppsModel
 
-                                    property real stableCenterX: dockWindow.getStableItemCenterX("pinned", visualIndex)
-                                    property real zoomFactor: dockWindow.getZoomFactorForCenter(stableCenterX)
-                                    property real targetWidth: dockWindow.baseSlotWidth + (dockWindow.maxSlotZoomWidth - dockWindow.baseSlotWidth) * zoomFactor
+                                    delegate: Item {
+                                        id: delegateRoot
+                                        property int visualIndex: index
+                                        property bool isBeingDragged: dockWindow.isDraggingAny && dockWindow.dragSourceIndex === visualIndex
 
-                                    width: targetWidth
-                                    height: 66
-                                    z: itemMouse.dragActive ? 50 : (zoomFactor > 0.1 ? Math.round(10 + zoomFactor * 20) : 1)
+                                        property real stableCenterX: dockWindow.getStableItemCenterX("pinned", visualIndex)
+                                        property real zoomFactor: dockWindow.getZoomFactorForCenter(stableCenterX)
+                                        property real targetWidth: dockWindow.baseSlotWidth + (dockWindow.maxSlotZoomWidth - dockWindow.baseSlotWidth) * zoomFactor
 
-                                    onEntered: (drag) => {
-                                        let from = drag.source.visualIndex
-                                        let to = delegateRoot.visualIndex
-                                        if (from !== to) {
-                                            pinnedAppsModel.move(from, to, 1)
+                                        property real reorderOffsetX: {
+                                            if (!dockWindow.isDraggingAny) return 0
+                                            let s = dockWindow.dragSourceIndex
+                                            let t = dockWindow.dragTargetIndex
+                                            if (s < 0 || t < 0 || visualIndex === s) return 0
+                                            let stride = dockWindow.baseSlotWidth + pinnedRowContainer.spacing
+                                            if (s < t && visualIndex > s && visualIndex <= t) return -stride
+                                            if (s > t && visualIndex >= t && visualIndex < s) return stride
+                                            return 0
                                         }
-                                    }
 
-                                    Item {
-                                        id: iconContainer
-                                        width: delegateRoot.width
+                                        width: targetWidth
                                         height: 66
+                                        z: isBeingDragged ? 60 : (zoomFactor > 0.1 ? Math.round(10 + zoomFactor * 20) : 1)
 
-                                        Drag.active: itemMouse.dragActive
-                                        Drag.source: delegateRoot
-                                        Drag.hotSpot.x: width / 2
-                                        Drag.hotSpot.y: height / 2
-                                        Drag.keys: ["app"]
-
-                                        property int instanceCount: {
-                                            let count = 0
-                                            let target = (model.wmClass || "").toLowerCase()
-                                            if (!target) return 0
-                                            for (let i = 0; i < dockWindow.runningClients.length; i++) {
-                                                let c = dockWindow.runningClients[i]
-                                                if (c === target || c.includes(target) || target.includes(c)) count++
+                                        transform: Translate {
+                                            x: delegateRoot.reorderOffsetX
+                                            Behavior on x {
+                                                enabled: dockWindow.isDraggingAny
+                                                NumberAnimation {
+                                                    duration: root.animEnabled ? 170 : 0
+                                                    easing.type: style.smoothEasing
+                                                }
                                             }
-                                            return count
                                         }
-
-                                        property bool isAppFocused: {
-                                            let target = (model.wmClass || "").toLowerCase()
-                                            let foc = dockWindow.focusedClass
-                                            if (!target || !foc) return false
-                                            return foc === target || foc.includes(target) || target.includes(foc)
-                                        }
-
-                                        states: [
-                                            State {
-                                                when: iconContainer.Drag.active
-                                                ParentChange { target: iconContainer; parent: dockContainer }
-                                                PropertyChanges { target: iconContainer; opacity: 0.90 }
-                                            }
-                                        ]
 
                                         Item {
-                                            id: glyphBox
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            anchors.bottom: parent.bottom
-                                            anchors.bottomMargin: iconContainer.Drag.active ? 10 : (9 + delegateRoot.zoomFactor * 12)
-                                            width: 48
-                                            height: 48
-                                            scale: itemMouse.pressed && !iconContainer.Drag.active
-                                                   ? 0.92
-                                                   : (iconContainer.Drag.active ? 1.12 : (1.0 + delegateRoot.zoomFactor * 0.34))
-                                            transformOrigin: Item.Bottom
+                                            id: iconContainer
+                                            anchors.fill: parent
+                                            opacity: delegateRoot.isBeingDragged ? 0.0 : 1.0
 
-                                            ToolButton {
-                                                anchors.centerIn: parent
-                                                visible: !model.iconName.startsWith("/")
-                                                icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
-                                                icon.width: 48
-                                                icon.height: 48
-                                                icon.color: "transparent"
-                                                background: Item {}
-                                                hoverEnabled: false
-                                                down: false
-                                                padding: 0
+                                            property int instanceCount: {
+                                                let count = 0
+                                                let target = (model.wmClass || "").toLowerCase()
+                                                if (!target) return 0
+                                                for (let i = 0; i < dockWindow.runningClients.length; i++) {
+                                                    let c = dockWindow.runningClients[i]
+                                                    if (c === target || c.includes(target) || target.includes(c)) count++
+                                                }
+                                                return count
                                             }
 
-                                            Image {
-                                                anchors.centerIn: parent
-                                                visible: model.iconName.startsWith("/")
-                                                source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
-                                                sourceSize: Qt.size(68, 68)
+                                            property bool isAppFocused: {
+                                                let target = (model.wmClass || "").toLowerCase()
+                                                let foc = dockWindow.focusedClass
+                                                if (!target || !foc) return false
+                                                return foc === target || foc.includes(target) || target.includes(foc)
+                                            }
+
+                                            Item {
+                                                id: glyphBox
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: 9 + (delegateRoot.zoomFactor * 12)
                                                 width: 48
                                                 height: 48
-                                                fillMode: Image.PreserveAspectFit
-                                                smooth: true
-                                                antialiasing: true
-                                                asynchronous: true
+                                                scale: itemMouse.pressed && !delegateRoot.isBeingDragged
+                                                       ? 0.92
+                                                       : (1.0 + delegateRoot.zoomFactor * 0.34)
+                                                transformOrigin: Item.Bottom
+
+                                                ToolButton {
+                                                    anchors.centerIn: parent
+                                                    visible: !model.iconName.startsWith("/")
+                                                    icon.name: !model.iconName.startsWith("/") ? model.iconName : ""
+                                                    icon.width: 48
+                                                    icon.height: 48
+                                                    icon.color: "transparent"
+                                                    background: Item {}
+                                                    hoverEnabled: false
+                                                    down: false
+                                                    padding: 0
+                                                }
+
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    visible: model.iconName.startsWith("/")
+                                                    source: model.iconName.startsWith("/") ? "file://" + model.iconName : ""
+                                                    sourceSize: Qt.size(68, 68)
+                                                    width: 48
+                                                    height: 48
+                                                    fillMode: Image.PreserveAspectFit
+                                                    smooth: true
+                                                    antialiasing: true
+                                                    asynchronous: true
+                                                }
+                                            }
+
+                                            Row {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: 2
+                                                spacing: 3
+                                                visible: iconContainer.instanceCount > 0
+
+                                                Repeater {
+                                                    model: iconContainer.isAppFocused ? 1 : Math.min(iconContainer.instanceCount, 3)
+                                                    Rectangle {
+                                                        property real focusAnimState: iconContainer.isAppFocused ? 1.0 : 0.0
+                                                        Behavior on focusAnimState { NumberAnimation { duration: 150 } }
+                                                        width: 5 + (focusAnimState * (9 + delegateRoot.zoomFactor * 4))
+                                                        height: 4
+                                                        radius: 2
+                                                        color: root.themePrimary
+                                                        antialiasing: true
+                                                    }
+                                                }
                                             }
                                         }
 
-                                        Row {
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            anchors.bottom: parent.bottom
-                                            anchors.bottomMargin: 2
-                                            spacing: 3
-                                            visible: iconContainer.instanceCount > 0
+                                        MouseArea {
+                                            id: itemMouse
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            hoverEnabled: true
+                                            pressAndHoldInterval: 260
+                                            cursorShape: delegateRoot.isBeingDragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
 
-                                            Repeater {
-                                                model: iconContainer.isAppFocused ? 1 : Math.min(iconContainer.instanceCount, 3)
-                                                Rectangle {
-                                                    property real focusAnimState: iconContainer.isAppFocused ? 1.0 : 0.0
-                                                    Behavior on focusAnimState { NumberAnimation { duration: 150 } }
-                                                    width: 5 + (focusAnimState * (9 + delegateRoot.zoomFactor * 4))
-                                                    height: 4
-                                                    radius: 2
-                                                    color: root.themePrimary
-                                                    antialiasing: true
+                                            property bool suppressNextClick: false
+
+                                            onPressed: (mouse) => {
+                                                if (mouse.button === Qt.LeftButton) {
+                                                    suppressNextClick = false
+                                                }
+                                            }
+
+                                            onPressAndHold: (mouse) => {
+                                                if (mouse.button === Qt.LeftButton && pinnedAppsModel.count > 1) {
+                                                    suppressNextClick = true
+                                                    preventStealing = true
+                                                    let pt = itemMouse.mapToItem(pinnedRowWrapper, mouse.x, mouse.y)
+                                                    let normOffset = Math.max(0.0, Math.min(1.0, mouse.x / Math.max(1, delegateRoot.width)))
+                                                    dockWindow.dragGrabOffsetX = normOffset * dockWindow.baseSlotWidth
+                                                    dockWindow.dragPointerX = pt.x
+                                                    dockWindow.dragSourceIndex = delegateRoot.visualIndex
+                                                    dockWindow.dragTargetIndex = delegateRoot.visualIndex
+                                                    dockWindow.draggedAppData = {
+                                                        name: model.name,
+                                                        iconName: model.iconName,
+                                                        cmd: model.cmd,
+                                                        wmClass: model.wmClass,
+                                                        process: model.process,
+                                                        filePath: model.filePath || ""
+                                                    }
+                                                    dockWindow.isDraggingAny = true
+                                                    dockWindow.activeTooltipText = ""
+                                                }
+                                            }
+
+                                            onPositionChanged: (mouse) => {
+                                                if (dockWindow.isDraggingAny && dockWindow.dragSourceIndex === delegateRoot.visualIndex) {
+                                                    let pt = itemMouse.mapToItem(pinnedRowWrapper, mouse.x, mouse.y)
+                                                    dockWindow.dragPointerX = pt.x
+                                                    let count = pinnedAppsModel.count
+                                                    if (count > 1) {
+                                                        let visualCenterX = pt.x - dockWindow.dragGrabOffsetX + (dockWindow.baseSlotWidth / 2)
+                                                        let step = (pinnedRowContainer.width + pinnedRowContainer.spacing) / count
+                                                        let idx = Math.floor(visualCenterX / step)
+                                                        dockWindow.dragTargetIndex = Math.max(0, Math.min(count - 1, idx))
+                                                    }
+                                                    let dockPt = itemMouse.mapToItem(rootContainer, mouse.x, mouse.y)
+                                                    dockWindow.lastHoveredX = dockPt.x
+                                                }
+                                            }
+
+                                            onReleased: (mouse) => {
+                                                if (dockWindow.isDraggingAny && dockWindow.dragSourceIndex === delegateRoot.visualIndex) {
+                                                    dockWindow.finishDrag(true)
+                                                    preventStealing = false
+                                                }
+                                            }
+
+                                            onCanceled: {
+                                                if (dockWindow.isDraggingAny && dockWindow.dragSourceIndex === delegateRoot.visualIndex) {
+                                                    dockWindow.finishDrag(false)
+                                                }
+                                                preventStealing = false
+                                                suppressNextClick = false
+                                            }
+
+                                            onClicked: (mouse) => {
+                                                if (suppressNextClick) {
+                                                    suppressNextClick = false
+                                                    return
+                                                }
+                                                if (mouse.button === Qt.LeftButton && !dockWindow.isDraggingAny) {
+                                                    dockWindow.launchApp({
+                                                        name: model.name,
+                                                        iconName: model.iconName,
+                                                        cmd: model.cmd,
+                                                        wmClass: model.wmClass,
+                                                        process: model.process,
+                                                        filePath: model.filePath || ""
+                                                    })
+                                                }
+                                            }
+
+                                            onDoubleClicked: (mouse) => {
+                                                if (mouse.button === Qt.RightButton && !dockWindow.isDraggingAny) {
+                                                    root.togglePinApp({
+                                                        name: model.name,
+                                                        iconName: model.iconName,
+                                                        cmd: model.cmd,
+                                                        wmClass: model.wmClass,
+                                                        process: model.process,
+                                                        filePath: model.filePath || ""
+                                                    })
+                                                }
+                                            }
+
+                                            onContainsMouseChanged: {
+                                                if (containsMouse && !dockWindow.isDraggingAny) {
+                                                    dockWindow.activeTooltipX = delegateRoot.stableCenterX
+                                                    dockWindow.activeTooltipText = model.name
+                                                } else if (dockWindow.activeTooltipText === model.name) {
+                                                    dockWindow.activeTooltipText = ""
                                                 }
                                             }
                                         }
                                     }
+                                }
+                            }
 
-                                    MouseArea {
-                                        id: itemMouse
-                                        anchors.fill: parent
-                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                        hoverEnabled: true
-                                        cursorShape: dragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                            Item {
+                                id: dragProxyItem
+                                visible: dockWindow.isDraggingAny && dockWindow.draggedAppData !== null
+                                width: dockWindow.baseSlotWidth
+                                height: 66
+                                z: 100
+                                x: Math.max(-14, Math.min(pinnedRowWrapper.width - width + 14, dockWindow.dragPointerX - dockWindow.dragGrabOffsetX))
+                                y: 0
 
-                                        property bool dragActive: false
+                                property string proxyIcon: (dockWindow.draggedAppData && dockWindow.draggedAppData.iconName) ? dockWindow.draggedAppData.iconName : ""
 
-                                        drag.target: dragActive ? iconContainer : null
-                                        drag.axis: Drag.XAxis
+                                Item {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 13
+                                    width: 48
+                                    height: 48
+                                    scale: 1.12
+                                    transformOrigin: Item.Bottom
 
-                                        onPressAndHold: (mouse) => {
-                                            if (mouse.button === Qt.LeftButton) {
-                                                itemMouse.dragActive = true
-                                                dockWindow.isDraggingAny = true
-                                            }
-                                        }
+                                    ToolButton {
+                                        anchors.centerIn: parent
+                                        visible: dragProxyItem.proxyIcon !== "" && !dragProxyItem.proxyIcon.startsWith("/")
+                                        icon.name: (dragProxyItem.proxyIcon !== "" && !dragProxyItem.proxyIcon.startsWith("/")) ? dragProxyItem.proxyIcon : ""
+                                        icon.width: 48
+                                        icon.height: 48
+                                        icon.color: "transparent"
+                                        background: Item {}
+                                        hoverEnabled: false
+                                        down: false
+                                        padding: 0
+                                    }
 
-                                        onClicked: (mouse) => {
-                                            if (mouse.button === Qt.LeftButton && !itemMouse.dragActive) {
-                                                dockWindow.launchApp({
-                                                    name: model.name,
-                                                    iconName: model.iconName,
-                                                    cmd: model.cmd,
-                                                    wmClass: model.wmClass,
-                                                    process: model.process,
-                                                    filePath: model.filePath || ""
-                                                })
-                                            }
-                                        }
-
-                                        onDoubleClicked: (mouse) => {
-                                            if (mouse.button === Qt.RightButton) {
-                                                root.togglePinApp({
-                                                    name: model.name,
-                                                    iconName: model.iconName,
-                                                    cmd: model.cmd,
-                                                    wmClass: model.wmClass,
-                                                    process: model.process,
-                                                    filePath: model.filePath || ""
-                                                })
-                                            }
-                                        }
-
-                                        onReleased: {
-                                            if (itemMouse.dragActive) {
-                                                iconContainer.Drag.drop()
-                                                root.savePinnedApps()
-                                                itemMouse.dragActive = false
-                                                dockWindow.isDraggingAny = false
-                                            }
-                                        }
-
-                                        onContainsMouseChanged: {
-                                            if (containsMouse && !dragActive) {
-                                                dockWindow.activeTooltipX = delegateRoot.stableCenterX
-                                                dockWindow.activeTooltipText = model.name
-                                            } else if (dockWindow.activeTooltipText === model.name) {
-                                                dockWindow.activeTooltipText = ""
-                                            }
-                                        }
-
-                                        onDragActiveChanged: {
-                                            if (dragActive && dockWindow.activeTooltipText === model.name) {
-                                                dockWindow.activeTooltipText = ""
-                                            } else if (!dragActive && containsMouse) {
-                                                dockWindow.activeTooltipX = delegateRoot.stableCenterX
-                                                dockWindow.activeTooltipText = model.name
-                                            }
-                                        }
+                                    Image {
+                                        anchors.centerIn: parent
+                                        visible: dragProxyItem.proxyIcon.startsWith("/")
+                                        source: dragProxyItem.proxyIcon.startsWith("/") ? "file://" + dragProxyItem.proxyIcon : ""
+                                        sourceSize: Qt.size(68, 68)
+                                        width: 48
+                                        height: 48
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                        antialiasing: true
+                                        asynchronous: true
                                     }
                                 }
                             }
                         }
 
                         Rectangle {
-                            Layout.preferredWidth: 1.5
+                            Layout.preferredWidth: 1
                             Layout.preferredHeight: 36 + (dockWindow.activeZoomIntensity * 6)
                             radius: 1
-                            color: Qt.alpha(root.themePrimary, 0.28)
+                            color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
                             visible: dockWindow.unpinnedApps.length > 0 && pinnedAppsModel.count > 0
                             Layout.leftMargin: 2
                             Layout.rightMargin: 2
@@ -1334,7 +1611,7 @@ except Exception:
                                         cursorShape: Qt.PointingHandCursor
 
                                         onClicked: (mouse) => {
-                                            if (mouse.button === Qt.LeftButton) {
+                                            if (mouse.button === Qt.LeftButton && !dockWindow.isDraggingAny) {
                                                 dockWindow.launchApp({
                                                     name: modelData.name,
                                                     iconName: modelData.iconName,
@@ -1347,7 +1624,7 @@ except Exception:
                                         }
 
                                         onDoubleClicked: (mouse) => {
-                                            if (mouse.button === Qt.RightButton) {
+                                            if (mouse.button === Qt.RightButton && !dockWindow.isDraggingAny) {
                                                 root.togglePinApp({
                                                     name: modelData.name,
                                                     iconName: modelData.iconName,
@@ -1360,7 +1637,7 @@ except Exception:
                                         }
 
                                         onContainsMouseChanged: {
-                                            if (containsMouse) {
+                                            if (containsMouse && !dockWindow.isDraggingAny) {
                                                 dockWindow.activeTooltipX = unpinnedDelegate.stableCenterX
                                                 dockWindow.activeTooltipText = modelData.name
                                             } else if (dockWindow.activeTooltipText === modelData.name) {
