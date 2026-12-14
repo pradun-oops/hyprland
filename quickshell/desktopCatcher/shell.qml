@@ -25,7 +25,7 @@ Scope {
     property int animDuration: 220
 
     property color themeBackground: "#0d0e11"
-    property color themeSurface: Qt.rgba(0, 0, 0, 0.48)
+    property color themeSurface: Qt.rgba(0, 0, 0, 0.42)
 
     property string scriptPath: Quickshell.env("HOME") + "/.config/hypr/scripts/qs_dialog.sh"
 
@@ -35,15 +35,6 @@ Scope {
     property real clickX: 0
     property real clickY: 0
     property int selectedIndex: -1
-
-    function mixColor(c1, c2, ratio, alphaVal) {
-        let col1 = Qt.color(c1)
-        let col2 = Qt.color(c2)
-        let r = col1.r * (1 - ratio) + col2.r * ratio
-        let g = col1.g * (1 - ratio) + col2.g * ratio
-        let b = col1.b * (1 - ratio) + col2.b * ratio
-        return Qt.rgba(r, g, b, alphaVal)
-    }
 
     readonly property var menuItems: [
         {
@@ -287,8 +278,8 @@ Scope {
 
             property bool isTargetMonitor: modelData && modelData.name === root.targetMonitorName
 
-            property int cardWidth: 236
-            property int cardHeight: Math.max(1, Math.round(mainColumn.implicitHeight + 24))
+            property int cardWidth: 224
+            property int cardHeight: Math.max(1, Math.round(mainColumn.implicitHeight + 20))
 
             property int clampedX: {
                 if (!screen) return 0
@@ -349,6 +340,7 @@ Scope {
 
                 property bool settled: false
                 property bool activeVisibility: root.menuVisibleState
+                property real localLightY: height / 2
                 property bool pointerInside: cardHover.hovered
 
                 layer.enabled: root.animEnabled && !settled && root.menuOpen
@@ -422,6 +414,11 @@ Scope {
 
                 HoverHandler {
                     id: cardHover
+                    onPointChanged: {
+                        if (hovered) {
+                            keyHandlerItem.localLightY = point.position.y
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -434,13 +431,101 @@ Scope {
                                   ? Qt.alpha(root.themePrimary, 0.50)
                                   : Qt.alpha(root.themePrimary, 0.35)
                     antialiasing: true
-                    clip: true
 
                     Behavior on border.color {
                         ColorAnimation {
                             duration: (root.animEnabled && root.menuOpen) ? animStyle.fadeDuration : 0
                             easing.type: animStyle.smoothEasing
                         }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        antialiasing: true
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.16) }
+                            GradientStop { position: 0.14; color: Qt.rgba(1.0, 1.0, 1.0, 0.04) }
+                            GradientStop { position: 0.55; color: Qt.rgba(1.0, 1.0, 1.0, 0.0) }
+                            GradientStop { position: 0.88; color: Qt.rgba(0.0, 0.0, 0.0, 0.08) }
+                            GradientStop { position: 1.0; color: Qt.rgba(1.0, 1.0, 1.0, 0.08) }
+                        }
+                    }
+
+                    Rectangle {
+                        id: causticVerticalBand
+                        anchors.fill: parent
+                        radius: parent.radius
+                        opacity: keyHandlerItem.pointerInside ? 0.85 : 0.0
+                        antialiasing: true
+
+                        property real cy: Math.max(0.0, Math.min(1.0, keyHandlerItem.localLightY / Math.max(1, height)))
+                        property real p0: Math.max(0.0, cy - 0.24)
+                        property real p1: Math.max(p0, cy - 0.10)
+                        property real p2: Math.max(p1, Math.min(1.0, cy))
+                        property real p3: Math.max(p2, Math.min(1.0, cy + 0.10))
+                        property real p4: Math.max(p3, Math.min(1.0, cy + 0.24))
+
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: (root.animEnabled && root.menuOpen) ? animStyle.fadeDuration : 0
+                                easing.type: animStyle.smoothEasing
+                            }
+                        }
+
+                        gradient: Gradient {
+                            GradientStop { position: causticVerticalBand.p0; color: "transparent" }
+                            GradientStop { position: causticVerticalBand.p1; color: Qt.alpha(root.themePrimary, 0.07) }
+                            GradientStop { position: causticVerticalBand.p2; color: Qt.rgba(1.0, 1.0, 1.0, 0.09) }
+                            GradientStop { position: causticVerticalBand.p3; color: Qt.alpha(root.themePrimary, 0.07) }
+                            GradientStop { position: causticVerticalBand.p4; color: "transparent" }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.topMargin: root.themeBorderSize
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: parent.radius
+                        anchors.rightMargin: parent.radius
+                        height: 1
+                        antialiasing: true
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: "transparent" }
+                            GradientStop { position: 0.3; color: Qt.rgba(1.0, 1.0, 1.0, 0.28) }
+                            GradientStop { position: 0.5; color: Qt.rgba(1.0, 1.0, 1.0, 0.44) }
+                            GradientStop { position: 0.7; color: Qt.rgba(1.0, 1.0, 1.0, 0.28) }
+                            GradientStop { position: 1.0; color: "transparent" }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: root.themeBorderSize
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: parent.radius
+                        anchors.rightMargin: parent.radius
+                        height: 1
+                        antialiasing: true
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0.0; color: "transparent" }
+                            GradientStop { position: 0.5; color: Qt.rgba(1.0, 1.0, 1.0, 0.18) }
+                            GradientStop { position: 1.0; color: "transparent" }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: root.themeBorderSize
+                        radius: Math.max(0, parent.radius - root.themeBorderSize)
+                        color: "transparent"
+                        border.width: 1
+                        border.color: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                        antialiasing: true
                     }
                 }
 
@@ -449,9 +534,9 @@ Scope {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 6
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 4
 
                     Repeater {
                         model: root.menuItems
@@ -462,23 +547,23 @@ Scope {
                             required property int index
 
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: 4
 
                             Rectangle {
                                 visible: rowWrapper.modelData.dividerBefore
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 1
-                                Layout.leftMargin: 4
-                                Layout.rightMargin: 4
-                                Layout.topMargin: 2
-                                Layout.bottomMargin: 2
-                                color: Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                                Layout.leftMargin: 6
+                                Layout.rightMargin: 6
+                                Layout.topMargin: 3
+                                Layout.bottomMargin: 3
+                                color: Qt.rgba(1.0, 1.0, 1.0, 0.12)
                             }
 
                             Item {
                                 id: menuRow
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 40
+                                Layout.preferredHeight: 36
 
                                 property bool isHighlighted: rowMouse.containsMouse || root.selectedIndex === rowWrapper.index
 
@@ -494,12 +579,12 @@ Scope {
                                     anchors.fill: parent
                                     radius: Math.max(10, root.themeRounding - 10)
                                     color: menuRow.isHighlighted
-                                           ? root.mixColor(root.themeBackground, root.themePrimary, 0.28, 0.72)
-                                           : root.themeSurface
-                                    border.width: menuRow.isHighlighted ? 1.5 : 1
+                                           ? Qt.alpha(root.themePrimary, 0.22)
+                                           : "transparent"
+                                    border.width: menuRow.isHighlighted ? 1 : 0
                                     border.color: menuRow.isHighlighted
-                                                  ? root.themePrimary
-                                                  : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+                                                  ? Qt.alpha(root.themePrimary, 0.65)
+                                                  : "transparent"
                                     antialiasing: true
 
                                     Behavior on color {
@@ -518,20 +603,20 @@ Scope {
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 8
-                                        anchors.rightMargin: 12
+                                        anchors.rightMargin: 10
                                         spacing: 10
 
                                         Rectangle {
-                                            width: 28
-                                            height: 28
-                                            radius: 8
+                                            width: 24
+                                            height: 24
+                                            radius: 7
                                             color: menuRow.isHighlighted
-                                                   ? Qt.alpha(root.themePrimary, 0.28)
-                                                   : Qt.alpha(root.themePrimary, 0.14)
+                                                   ? Qt.alpha(root.themePrimary, 0.26)
+                                                   : root.themeSurface
                                             border.width: 1
                                             border.color: menuRow.isHighlighted
                                                           ? root.themePrimary
-                                                          : Qt.alpha(root.themePrimary, 0.35)
+                                                          : Qt.rgba(1.0, 1.0, 1.0, 0.12)
                                             antialiasing: true
 
                                             Behavior on color {
@@ -551,10 +636,10 @@ Scope {
                                                 anchors.centerIn: parent
                                                 text: rowWrapper.modelData.icon
                                                 font.family: root.iconFontFamily
-                                                font.pixelSize: 14
+                                                font.pixelSize: 13
                                                 color: menuRow.isHighlighted ? root.themePrimary : root.themeText
                                                 style: Text.Raised
-                                                styleColor: Qt.rgba(0, 0, 0, 0.90)
+                                                styleColor: Qt.rgba(0, 0, 0, 0.85)
                                                 Behavior on color {
                                                     ColorAnimation {
                                                         duration: (root.animEnabled && root.menuOpen) ? animStyle.microDuration : 0
@@ -568,12 +653,18 @@ Scope {
                                             Layout.fillWidth: true
                                             text: rowWrapper.modelData.label
                                             font.family: root.fontFamily
-                                            font.pixelSize: 13
+                                            font.pixelSize: 12
                                             font.weight: menuRow.isHighlighted ? Font.Bold : Font.DemiBold
-                                            color: root.themeText
+                                            color: menuRow.isHighlighted ? root.themePrimary : root.themeText
                                             elide: Text.ElideRight
                                             style: Text.Raised
-                                            styleColor: Qt.rgba(0, 0, 0, 0.90)
+                                            styleColor: Qt.rgba(0, 0, 0, 0.85)
+                                            Behavior on color {
+                                                ColorAnimation {
+                                                    duration: (root.animEnabled && root.menuOpen) ? animStyle.microDuration : 0
+                                                    easing.type: animStyle.smoothEasing
+                                                }
+                                            }
                                         }
                                     }
                                 }
