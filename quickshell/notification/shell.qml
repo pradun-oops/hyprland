@@ -138,51 +138,33 @@ Scope {
         return "󰂚"
     }
 
-    property var screenModels: ({})
+    property var screenHandlers: ({})
 
-    function registerScreenModel(name, model) {
-        let models = root.screenModels
-        models[name] = model
-        root.screenModels = models
+    function registerScreenHandler(name, handler) {
+        let handlers = root.screenHandlers
+        handlers[name] = handler
+        root.screenHandlers = handlers
     }
 
-    function unregisterScreenModel(name) {
-        let models = root.screenModels
-        delete models[name]
-        root.screenModels = models
+    function unregisterScreenHandler(name) {
+        let handlers = root.screenHandlers
+        delete handlers[name]
+        root.screenHandlers = handlers
     }
 
     function dispatchNotification(notifObj) {
         let target = root.getFocusedMonitorName()
-        let targetModel = root.screenModels[target]
+        let targetHandler = root.screenHandlers[target]
 
-        if (!targetModel) {
-            let keys = Object.keys(root.screenModels)
-            if (keys.length > 0) targetModel = root.screenModels[keys[0]]
+        if (!targetHandler) {
+            let keys = Object.keys(root.screenHandlers)
+            if (keys.length > 0) targetHandler = root.screenHandlers[keys[0]]
         }
 
-        if (targetModel) {
-            if (targetModel.count >= 4) {
-                targetModel.remove(targetModel.count - 1)
-            }
-            targetModel.insert(0, {
-                notifId: notifObj.id,
-                appName: notifObj.appName,
-                summary: notifObj.summary,
-                body: notifObj.body,
-                imagePath: notifObj.imagePath
-            })
+        if (targetHandler) {
+            targetHandler.pushNotification(notifObj)
         }
         root.saveToHistory(notifObj)
-    }
-
-    function closePopup(localModel, id) {
-        for (let i = 0; i < localModel.count; i++) {
-            if (localModel.get(i).notifId === id) {
-                localModel.remove(i)
-                break
-            }
-        }
     }
 
     Process { id: execProcess }
@@ -245,51 +227,165 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
 
     Variants {
         model: Quickshell.screens
-        delegate: PanelWindow {
-            id: win
+        delegate: Scope {
+            id: screenScope
             required property var modelData
-            screen: modelData
 
-            property string screenName: win.screen ? win.screen.name : ""
+            property string screenName: modelData ? modelData.name : ""
+            property var activeOrder: []
+            property var slotData: [null, null, null, null]
+            property var slotHeights: [0, 0, 0, 0]
+            property var slotEpochs: [0, 0, 0, 0]
 
-            ListModel { id: localPopupModel }
+            function setSlotHeight(slotIdx, h) {
+                let rounded = Math.ceil(h)
+                if (screenScope.slotHeights[slotIdx] === rounded) return
+                let copy = screenScope.slotHeights.slice()
+                copy[slotIdx] = rounded
+                screenScope.slotHeights = copy
+            }
+
+            function pushNotification(notifObj) {
+                let order = screenScope.activeOrder.slice()
+                let data = screenScope.slotData.slice()
+                let epochs = screenScope.slotEpochs.slice()
+                let heights = screenScope.slotHeights.slice()
+
+                let targetSlot = -1
+                for (let i = 0; i < 4; i++) {
+                    if (data[i] !== null && data[i].id === notifObj.id) {
+                        targetSlot = i
+                        break
+                    }
+                }
+
+                if (targetSlot !== -1) {
+                    let idx = order.indexOf(targetSlot)
+                    if (idx !== -1) order.splice(idx, 1)
+                } else {
+                    if (order.length >= 4) {
+                        let evicted = order.pop()
+                        data[evicted] = null
+                        heights[evicted] = 0
+                    }
+                    for (let i = 0; i < 4; i++) {
+                        if (data[i] === null) {
+                            targetSlot = i
+                            break
+                        }
+                    }
+                }
+
+                if (targetSlot === -1) return
+
+                data[targetSlot] = notifObj
+                epochs[targetSlot] = epochs[targetSlot] + 1
+                order.unshift(targetSlot)
+
+                screenScope.slotHeights = heights
+                screenScope.slotData = data
+                screenScope.slotEpochs = epochs
+                screenScope.activeOrder = order
+            }
+
+            function closeNotification(notifId) {
+                let order = screenScope.activeOrder.slice()
+                let data = screenScope.slotData.slice()
+                let heights = screenScope.slotHeights.slice()
+                let changed = false
+
+                for (let i = 0; i < 4; i++) {
+                    if (data[i] !== null && data[i].id === notifId) {
+                        data[i] = null
+                        heights[i] = 0
+                        let idx = order.indexOf(i)
+                        if (idx !== -1) order.splice(idx, 1)
+                        changed = true
+                        break
+                    }
+                }
+
+                if (changed) {
+                    screenScope.slotData = data
+                    screenScope.slotHeights = heights
+                    screenScope.activeOrder = order
+                }
+            }
 
             Component.onCompleted: {
-                if (win.screenName !== "") {
-                    root.registerScreenModel(win.screenName, localPopupModel)
+                if (screenScope.screenName !== "") {
+                    root.registerScreenHandler(screenScope.screenName, screenScope)
                 }
             }
 
             Component.onDestruction: {
-                if (win.screenName !== "") {
-                    root.unregisterScreenModel(win.screenName)
+                if (screenScope.screenName !== "") {
+                    root.unregisterScreenHandler(screenScope.screenName)
                 }
             }
 
-            visible: modelData !== null && localPopupModel.count > 0
+            Variants {
+                model: [0, 1, 2, 3]
+                delegate: PanelWindow {
+                    id: slotWin
+                    required property var modelData
+                    screen: screenScope.modelData
 
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.namespace: "qs-notifications"
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-            exclusiveZone: -1
+                    readonly property int slotIdx: modelData
+                    readonly property var notifData: screenScope.slotData[slotIdx]
+                    readonly property bool hasNotif: notifData !== null && notifData !== undefined
+                    readonly property int slotEpoch: screenScope.slotEpochs[slotIdx]
+                    readonly property int currentNotifId: hasNotif ? notifData.id : -1
 
-            anchors { top: true }
-            margins { top: 54 }
+                    property real lifeProgress: 1.0
+                    property bool isHovered: cardMouse.containsMouse || closeMouse.containsMouse
 
-            implicitWidth: 424
-            implicitHeight: Math.max(1, popupList.contentHeight)
-            color: "transparent"
+                    property int topOffset: {
+                        let order = screenScope.activeOrder
+                        let heights = screenScope.slotHeights
+                        let y = 54
+                        for (let i = 0; i < order.length; i++) {
+                            let s = order[i]
+                            if (s === slotIdx) break
+                            let h = heights[s]
+                            y += (h > 0 ? h : 84) + 10
+                        }
+                        return y
+                    }
 
-            ListView {
-                id: popupList
-                anchors.fill: parent
-                model: localPopupModel
-                spacing: 10
-                interactive: false
+                    visible: screenScope.modelData !== null && slotWin.hasNotif
 
-                add: Transition {
+                    WlrLayershell.layer: WlrLayer.Overlay
+                    WlrLayershell.namespace: "qs-notifications"
+                    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+                    exclusiveZone: -1
+
+                    anchors { top: true }
+                    margins { top: slotWin.topOffset }
+
+                    implicitWidth: 424
+                    implicitHeight: Math.max(1, Math.ceil(card.height))
+                    color: "transparent"
+
+                    NumberAnimation {
+                        id: lifeAnim
+                        target: slotWin
+                        property: "lifeProgress"
+                        from: 1.0
+                        to: 0.0
+                        duration: 4200
+                        paused: slotWin.isHovered
+                        onFinished: {
+                            if (slotWin.hasNotif && slotWin.currentNotifId !== -1) {
+                                screenScope.closeNotification(slotWin.currentNotifId)
+                            }
+                        }
+                    }
+
                     ParallelAnimation {
+                        id: enterAnim
                         NumberAnimation {
+                            target: card
                             property: "opacity"
                             from: 0.0
                             to: 1.0
@@ -297,95 +393,66 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                             easing.type: animStyle.smoothEasing
                         }
                         NumberAnimation {
+                            target: card
                             property: "scale"
-                            from: 0.94
+                            from: 0.95
                             to: 1.0
                             duration: root.animEnabled ? animStyle.morphDuration : 0
                             easing.type: animStyle.expoEasing
                         }
-                        NumberAnimation {
-                            property: "y"
-                            from: -12
-                            to: 0
-                            duration: root.animEnabled ? animStyle.enterDuration : 0
-                            easing.type: animStyle.expoEasing
-                        }
-                    }
-                }
-
-                remove: Transition {
-                    ParallelAnimation {
-                        NumberAnimation {
-                            property: "opacity"
-                            to: 0.0
-                            duration: root.animEnabled ? animStyle.fadeDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                        NumberAnimation {
-                            property: "scale"
-                            to: 0.95
-                            duration: root.animEnabled ? animStyle.microDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                        NumberAnimation {
-                            property: "y"
-                            to: -10
-                            duration: root.animEnabled ? animStyle.fadeDuration : 0
-                            easing.type: animStyle.smoothEasing
-                        }
-                    }
-                }
-
-                displaced: Transition {
-                    NumberAnimation {
-                        properties: "x,y"
-                        duration: root.animEnabled ? animStyle.morphDuration : 0
-                        easing.type: animStyle.expoEasing
-                    }
-                }
-
-                delegate: Item {
-                    id: delegateRoot
-                    width: popupList.width
-                    height: card.height
-
-                    property real lifeProgress: 1.0
-                    property bool isHovered: cardMouse.containsMouse || closeMouse.containsMouse
-                    property bool settled: false
-
-                    Component.onCompleted: settleTimer.start()
-
-                    Timer {
-                        id: settleTimer
-                        interval: animStyle.enterDuration + 40
-                        repeat: false
-                        onTriggered: delegateRoot.settled = true
                     }
 
-                    NumberAnimation on lifeProgress {
-                        from: 1.0
-                        to: 0.0
-                        duration: 4200
-                        running: true
-                        paused: delegateRoot.isHovered
-                        onFinished: root.closePopup(localPopupModel, model.notifId)
+                    onSlotEpochChanged: {
+                        if (slotWin.hasNotif) {
+                            if (card.height > 0) {
+                                screenScope.setSlotHeight(slotWin.slotIdx, card.height)
+                            }
+                            slotWin.lifeProgress = 1.0
+                            lifeAnim.restart()
+                            if (root.animEnabled) {
+                                card.opacity = 0.0
+                                card.scale = 0.95
+                                enterAnim.restart()
+                            } else {
+                                card.opacity = 1.0
+                                card.scale = 1.0
+                            }
+                        }
+                    }
+
+                    onHasNotifChanged: {
+                        if (!slotWin.hasNotif) {
+                            lifeAnim.stop()
+                            enterAnim.stop()
+                            slotWin.lifeProgress = 1.0
+                            card.opacity = 1.0
+                            card.scale = 1.0
+                        } else if (card.height > 0) {
+                            screenScope.setSlotHeight(slotWin.slotIdx, card.height)
+                        }
                     }
 
                     Rectangle {
                         id: card
-                        width: parent.width
+                        width: 424
                         height: cardContent.implicitHeight + 44
                         radius: root.themeRounding
                         color: Qt.alpha(root.themeBackground, root.themeBgAlpha)
                         border.width: root.themeBorderSize
-                        border.color: delegateRoot.isHovered
+                        border.color: slotWin.isHovered
                                       ? Qt.alpha(root.themePrimary, 0.65)
                                       : Qt.alpha(root.themePrimary, 0.35)
                         antialiasing: true
                         clip: true
 
-                        layer.enabled: root.animEnabled && !delegateRoot.settled
+                        layer.enabled: root.animEnabled && card.opacity < 0.999
                         layer.smooth: true
+
+                        onHeightChanged: {
+                            if (slotWin.hasNotif && height > 0) {
+                                screenScope.setSlotHeight(slotWin.slotIdx, height)
+                            }
+                        }
 
                         Behavior on border.color {
                             ColorAnimation {
@@ -399,11 +466,11 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                             anchors.fill: parent
                             anchors.margins: 10
                             radius: Math.max(10, root.themeRounding - 8)
-                            color: delegateRoot.isHovered
+                            color: slotWin.isHovered
                                    ? Qt.rgba(0, 0, 0, 0.52)
                                    : root.themeSurface
                             border.width: 1
-                            border.color: delegateRoot.isHovered
+                            border.color: slotWin.isHovered
                                           ? Qt.alpha(root.themePrimary, 0.38)
                                           : Qt.rgba(255, 255, 255, 0.12)
                             antialiasing: true
@@ -429,8 +496,8 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 cursorShape: cardMouse.containsMouse ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: (mouse) => {
-                                    if (mouse.button === Qt.RightButton) {
-                                        root.closePopup(localPopupModel, model.notifId)
+                                    if (mouse.button === Qt.RightButton && slotWin.currentNotifId !== -1) {
+                                        screenScope.closeNotification(slotWin.currentNotifId)
                                     }
                                 }
                             }
@@ -451,13 +518,13 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                     Layout.preferredWidth: 40
                                     Layout.preferredHeight: 40
                                     Layout.alignment: Qt.AlignTop
-                                    radius: delegateRoot.isHovered ? 13 : 11
-                                    color: Qt.alpha(root.themePrimary, delegateRoot.isHovered ? 0.24 : 0.16)
+                                    radius: slotWin.isHovered ? 13 : 11
+                                    color: Qt.alpha(root.themePrimary, slotWin.isHovered ? 0.24 : 0.16)
                                     border.width: 1
-                                    border.color: Qt.alpha(root.themePrimary, delegateRoot.isHovered ? 0.60 : 0.35)
+                                    border.color: Qt.alpha(root.themePrimary, slotWin.isHovered ? 0.60 : 0.35)
                                     antialiasing: true
                                     clip: true
-                                    scale: delegateRoot.isHovered ? 1.04 : 1.0
+                                    scale: slotWin.isHovered ? 1.04 : 1.0
 
                                     Behavior on scale {
                                         NumberAnimation {
@@ -488,8 +555,8 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                         id: notifThumb
                                         anchors.fill: parent
                                         anchors.margins: 1
-                                        source: model.imagePath && model.imagePath !== ""
-                                                ? (model.imagePath.startsWith("file://") ? model.imagePath : "file://" + model.imagePath)
+                                        source: (slotWin.notifData && slotWin.notifData.imagePath && slotWin.notifData.imagePath !== "")
+                                                ? (slotWin.notifData.imagePath.startsWith("file://") ? slotWin.notifData.imagePath : "file://" + slotWin.notifData.imagePath)
                                                 : ""
                                         fillMode: Image.PreserveAspectCrop
                                         smooth: true
@@ -507,7 +574,10 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                     Text {
                                         anchors.centerIn: parent
                                         visible: notifThumb.status !== Image.Ready
-                                        text: root.getNotificationIcon(model.appName, model.summary)
+                                        text: root.getNotificationIcon(
+                                                  slotWin.notifData ? slotWin.notifData.appName : "",
+                                                  slotWin.notifData ? slotWin.notifData.summary : ""
+                                              )
                                         font.family: root.iconFontFamily
                                         color: root.themePrimary
                                         font.pixelSize: 18
@@ -537,7 +607,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                                 anchors.centerIn: parent
                                                 width: parent.width - 10
                                                 horizontalAlignment: Text.AlignHCenter
-                                                text: model.appName.toUpperCase()
+                                                text: (slotWin.notifData ? slotWin.notifData.appName : "").toUpperCase()
                                                 color: root.themePrimary
                                                 font.family: root.fontFamily
                                                 font.pixelSize: 9
@@ -568,7 +638,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                     }
 
                                     Text {
-                                        text: model.summary
+                                        text: slotWin.notifData ? slotWin.notifData.summary : ""
                                         color: root.themeText
                                         font.family: root.fontFamily
                                         font.pixelSize: 14
@@ -582,8 +652,8 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                     }
 
                                     Text {
-                                        visible: model.body !== ""
-                                        text: model.body
+                                        visible: slotWin.notifData !== null && slotWin.notifData !== undefined && slotWin.notifData.body !== ""
+                                        text: slotWin.notifData ? slotWin.notifData.body : ""
                                         color: root.themeTextMuted
                                         font.family: root.fontFamily
                                         font.pixelSize: 11
@@ -659,7 +729,11 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.closePopup(localPopupModel, model.notifId)
+                                        onClicked: {
+                                            if (slotWin.currentNotifId !== -1) {
+                                                screenScope.closeNotification(slotWin.currentNotifId)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -677,7 +751,7 @@ with open(path, 'w', encoding='utf-8') as f: json.dump(data, f, indent=2)
                                 antialiasing: true
 
                                 Rectangle {
-                                    width: Math.max(0, parent.width * delegateRoot.lifeProgress)
+                                    width: Math.max(0, parent.width * slotWin.lifeProgress)
                                     height: parent.height
                                     radius: parent.radius
                                     color: root.themePrimary

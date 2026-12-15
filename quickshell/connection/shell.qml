@@ -18,7 +18,7 @@ Scope {
 
     QtObject {
         id: animStyle
-        property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
+        property int base: root.animDuration >= 0 ? Math.min(root.animDuration, 260) : 220
         property int enterDuration: Math.round(base * 1.35)
         property int exitDuration: Math.round(base * 1.05)
         property int animDuration: base
@@ -51,10 +51,19 @@ Scope {
 
     property bool wifiEnabled: true
     property bool ethConnected: false
+    property bool ethConnecting: false
     property string ethState: "unavailable"
     property string ethDev: ""
+    readonly property bool ethAvailable: root.ethDev !== "" && root.ethState !== "unavailable"
     property bool isScanning: false
-    property bool liveStateFetched: false
+    property bool listTransitionsEnabled: false
+
+    property int stateGeneration: 0
+    property int fetchRequestId: 0
+    property int connectRequestId: 0
+
+    property string targetMonitorName: ""
+    property bool monitorResolvedFromHyprland: false
 
     function mixColor(c1, c2, ratio, alphaVal) {
         let col1 = Qt.color(c1)
@@ -77,12 +86,71 @@ Scope {
         onActivated: root.quitApp()
     }
 
-    property string targetMonitorName: ""
+    function readTextSync(path) {
+        var xhr = new XMLHttpRequest()
+        xhr.open("GET", "file://" + path, false)
+        try {
+            xhr.send()
+            if (xhr.status === 200 || xhr.status === 0) {
+                return xhr.responseText
+            }
+        } catch (e) {}
+        return ""
+    }
+
+    function applyColorConfig(content) {
+        try {
+            let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
+            if (match && match[1]) {
+                let hex = "#" + match[1]
+                root.themeBorder = hex
+                root.themePrimary = hex
+            }
+        } catch (e) {}
+    }
+
+    function applyGeneralConfig(content) {
+        try {
+            let rMatch = content.match(/rounding\s*=\s*(\d+)/)
+            if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
+
+            let bMatch = content.match(/border_size\s*=\s*(\d+)/)
+            if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
+        } catch (e) {}
+    }
+
+    function applyAnimConfig(content) {
+        try {
+            let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
+            if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
+
+            let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
+            if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
+        } catch (e) {}
+    }
+
+    function loadCacheSync(path) {
+        try {
+            let raw = root.readTextSync(path)
+            if (raw.trim() === "") return
+            let data = JSON.parse(raw)
+            root.wifiEnabled = data.wifi_enabled === true
+            root.ethConnected = data.eth_connected === true
+            root.ethConnecting = data.eth_connecting === true
+            if (data.eth_state) root.ethState = String(data.eth_state)
+            if (data.eth_dev) root.ethDev = String(data.eth_dev)
+            if (root.wifiEnabled && Array.isArray(data.networks)) {
+                root.syncWifiModel(data.networks)
+            }
+        } catch (e) {}
+    }
 
     function updateTargetMonitor() {
-        if (root.targetMonitorName !== "") return
+        if (root.monitorResolvedFromHyprland) return
         if (Hyprland.focusedMonitor && Hyprland.focusedMonitor.name) {
             root.targetMonitorName = Hyprland.focusedMonitor.name
+            root.monitorResolvedFromHyprland = true
+            fallbackMonitorTimer.stop()
         }
     }
 
@@ -109,17 +177,7 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/colors.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (match && match[1]) {
-                    let hex = "#" + match[1]
-                    root.themeBorder = hex
-                    root.themePrimary = hex
-                }
-            } catch (e) {}
-        }
+        onLoaded: root.applyColorConfig(text())
     }
 
     FileView {
@@ -127,16 +185,7 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/general.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
-
-                let bMatch = content.match(/border_size\s*=\s*(\d+)/)
-                if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
-            } catch (e) {}
-        }
+        onLoaded: root.applyGeneralConfig(text())
     }
 
     FileView {
@@ -144,173 +193,172 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/animations.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
-                if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
-
-                let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
-                if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
-            } catch (e) {}
-        }
-    }
-
-    FileView {
-        id: cacheReader
-        path: Quickshell.env("HOME") + "/.cache/qs_network_cache.json"
-        onLoaded: {
-            try {
-                let data = JSON.parse(text())
-                if (!root.liveStateFetched) {
-                    root.wifiEnabled = data.wifi_enabled === true
-                    root.ethConnected = data.eth_connected === true
-                    if (data.eth_state) root.ethState = data.eth_state
-                    if (data.eth_dev) root.ethDev = data.eth_dev
-                }
-
-                if (wifiModel.count === 0 && data.networks && root.wifiEnabled) {
-                    for (let i = 0; i < data.networks.length; i++) {
-                        let item = data.networks[i]
-                        wifiModel.append({
-                            "ssid": String(item.ssid || ""),
-                            "signal": Number(item.signal || 0),
-                            "security": String(item.security || "Open"),
-                            "in_use": Boolean(item.in_use),
-                            "saved": Boolean(item.saved)
-                        })
-                    }
-                }
-            } catch (e) {}
-        }
+        onLoaded: root.applyAnimConfig(text())
     }
 
     Component.onCompleted: {
+        let home = Quickshell.env("HOME")
+
+        root.applyColorConfig(root.readTextSync(home + "/.config/hypr/configs/colors.lua"))
+        root.applyGeneralConfig(root.readTextSync(home + "/.config/hypr/configs/general.lua"))
+        root.applyAnimConfig(root.readTextSync(home + "/.config/hypr/configs/animations.lua"))
+        root.loadCacheSync(home + "/.cache/qs_network_cache.json")
+
         root.updateTargetMonitor()
-        if (root.targetMonitorName === "") {
+        if (!root.monitorResolvedFromHyprland) {
             fallbackMonitorTimer.start()
         }
 
-        colorFile.reload()
-        generalConfigFile.reload()
-        animConfigFile.reload()
-        cacheReader.reload()
-
-        fetchFastState()
         fetchNetworkStatus(false)
     }
 
-    Process { id: execProcess }
-    function exec(cmd) {
-        execProcess.running = false
-        execProcess.command = ["bash", "-c", cmd + " >/dev/null 2>&1 & disown"]
-        execProcess.running = true
+    property int procIndex: 0
+    Process { id: execProc0 }
+    Process { id: execProc1 }
+    Process { id: execProc2 }
+    Process { id: execProc3 }
+
+    function execArgs(args) {
+        let pool = [execProc0, execProc1, execProc2, execProc3]
+        let p = pool[root.procIndex]
+        root.procIndex = (root.procIndex + 1) % pool.length
+        p.running = false
+        p.command = ["bash", "-c", "(\"$@\") >/dev/null 2>&1 & disown", "_"].concat(args)
+        p.running = true
     }
 
     ListModel { id: wifiModel }
 
-    Process {
-        id: fastStateFetcher
-        stdout: StdioCollector {
-            onStreamFinished: {
-                try {
-                    let data = JSON.parse(text)
-                    root.wifiEnabled = Boolean(data.wifi_enabled)
-                    root.ethConnected = Boolean(data.eth_connected)
-                    root.ethState = String(data.eth_state || "unavailable")
-                    root.ethDev = String(data.eth_dev || "")
-                    root.liveStateFetched = true
-                    if (!root.wifiEnabled) {
-                        wifiModel.clear()
-                    }
-                } catch (e) {}
+    function syncWifiModel(networks) {
+        let validSsids = {}
+        for (let i = 0; i < networks.length; i++) {
+            validSsids[String(networks[i].ssid || "")] = true
+        }
+
+        for (let i = wifiModel.count - 1; i >= 0; i--) {
+            if (!validSsids[wifiModel.get(i).ssid]) {
+                wifiModel.remove(i)
             }
         }
-    }
 
-    function fetchFastState() {
-        fastStateFetcher.running = false
-        let fastPyScript = `import subprocess, json
-def get_fast():
-    wifi_on = True
-    eth_conn = False
-    eth_state = "unavailable"
-    eth_dev = ""
-    try:
-        r = subprocess.check_output(["nmcli", "radio", "wifi"], text=True, timeout=2).strip()
-        wifi_on = (r == "enabled")
-    except Exception:
-        pass
-    try:
-        devs = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], text=True, timeout=2).strip().split("\\n")
-        priority = {"connected": 4, "connecting": 3, "disconnected": 2, "unavailable": 1}
-        best_score = 0
-        for d in devs:
-            parts = d.split(":")
-            if len(parts) >= 3 and parts[1] == "ethernet":
-                dev_name = parts[0]
-                st = parts[2].lower()
-                if "(" in st:
-                    st = st.split("(")[0].strip()
-                score = priority.get(st, 1)
-                if score > best_score:
-                    best_score = score
-                    eth_dev = dev_name
-                    eth_state = st
-                    eth_conn = st in ("connected", "connecting")
-    except Exception:
-        pass
-    return {"wifi_enabled": wifi_on, "eth_connected": eth_conn, "eth_state": eth_state, "eth_dev": eth_dev}
-print(json.dumps(get_fast()))
-`
-        fastStateFetcher.command = ["python3", "-c", fastPyScript]
-        fastStateFetcher.running = true
+        for (let i = 0; i < networks.length; i++) {
+            let item = networks[i]
+            let ssid = String(item.ssid || "")
+            let signal = Number(item.signal || 0)
+            let security = String(item.security || "Open")
+            let inUse = Boolean(item.in_use)
+            let saved = Boolean(item.saved)
+            let savedUuid = String(item.saved_uuid || "")
+            let bssid = String(item.bssid || "")
+
+            let existingIdx = -1
+            for (let j = i; j < wifiModel.count; j++) {
+                if (wifiModel.get(j).ssid === ssid) {
+                    existingIdx = j
+                    break
+                }
+            }
+
+            if (existingIdx === -1) {
+                wifiModel.insert(i, {
+                    "ssid": ssid,
+                    "signal": signal,
+                    "security": security,
+                    "in_use": inUse,
+                    "saved": saved,
+                    "saved_uuid": savedUuid,
+                    "bssid": bssid
+                })
+            } else {
+                if (existingIdx !== i) {
+                    wifiModel.move(existingIdx, i, 1)
+                }
+                let row = wifiModel.get(i)
+                if (row.signal !== signal) wifiModel.setProperty(i, "signal", signal)
+                if (row.security !== security) wifiModel.setProperty(i, "security", security)
+                if (row.in_use !== inUse) wifiModel.setProperty(i, "in_use", inUse)
+                if (row.saved !== saved) wifiModel.setProperty(i, "saved", saved)
+                if (row.saved_uuid !== savedUuid) wifiModel.setProperty(i, "saved_uuid", savedUuid)
+                if (row.bssid !== bssid) wifiModel.setProperty(i, "bssid", bssid)
+            }
+        }
     }
 
     Process {
         id: netFetcher
         stdout: StdioCollector {
             onStreamFinished: {
+                let raw = text.trim()
+                if (raw === "") return
                 try {
-                    let data = JSON.parse(text)
+                    let data = JSON.parse(raw)
+                    if (Number(data.fetch_id) !== root.fetchRequestId) return
+                    root.isScanning = false
+                    if (Number(data.gen) !== root.stateGeneration) return
+
                     root.wifiEnabled = Boolean(data.wifi_enabled)
                     root.ethConnected = Boolean(data.eth_connected)
+                    root.ethConnecting = Boolean(data.eth_connecting)
                     root.ethState = String(data.eth_state || "unavailable")
                     root.ethDev = String(data.eth_dev || "")
-                    root.liveStateFetched = true
 
-                    wifiModel.clear()
-                    if (root.wifiEnabled && data.networks) {
-                        for (let i = 0; i < data.networks.length; i++) {
-                            let item = data.networks[i]
-                            wifiModel.append({
-                                "ssid": String(item.ssid || ""),
-                                "signal": Number(item.signal || 0),
-                                "security": String(item.security || "Open"),
-                                "in_use": Boolean(item.in_use),
-                                "saved": Boolean(item.saved)
-                            })
-                        }
+                    if (root.wifiEnabled && Array.isArray(data.networks)) {
+                        root.syncWifiModel(data.networks)
+                    } else {
+                        wifiModel.clear()
                     }
-                } catch (e) {}
-                root.isScanning = false
+                    root.listTransitionsEnabled = true
+                } catch (e) {
+                    root.isScanning = false
+                }
             }
         }
     }
 
     function fetchNetworkStatus(forceRescan) {
+        root.fetchRequestId += 1
+        let reqId = root.fetchRequestId
+        let gen = root.stateGeneration
         root.isScanning = true
         netFetcher.running = false
         let rescanFlag = forceRescan ? "yes" : "auto"
         let cmdTimeout = forceRescan ? 10 : 5
         let pyScript = `import subprocess, json, os
+
+def split_nmcli(line):
+    fields = []
+    buf = []
+    i = 0
+    n = len(line)
+    bs = chr(92)
+    while i < n:
+        ch = line[i]
+        if ch == bs and i + 1 < n:
+            buf.append(line[i + 1])
+            i += 2
+        elif ch == ":":
+            fields.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(ch)
+            i += 1
+    fields.append("".join(buf))
+    return fields
+
 def get_net():
+    fetch_id = int(os.environ.get("QS_FETCH_ID", "0"))
+    gen = int(os.environ.get("QS_GEN", "0"))
+    rescan_flag = os.environ.get("QS_RESCAN", "auto")
+    cmd_timeout = int(os.environ.get("QS_TIMEOUT", "5"))
+
     wifi_on = False
     eth_conn = False
+    eth_connecting = False
     eth_state = "unavailable"
     eth_dev = ""
     networks = []
-    saved_conns = set()
+    saved_map = {}
 
     try:
         r = subprocess.check_output(["nmcli", "radio", "wifi"], text=True, timeout=3).strip()
@@ -319,58 +367,74 @@ def get_net():
         pass
 
     try:
-        c_out = subprocess.check_output(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], text=True, errors="ignore", timeout=3).strip().split("\\n")
-        for line in c_out:
+        c_out = subprocess.check_output(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"], text=True, errors="ignore", timeout=3)
+        wifi_uuids = []
+        for line in c_out.splitlines():
             if not line:
                 continue
-            parts = line.replace("\\\\:", "___COLON___").split(":")
+            parts = split_nmcli(line)
             if len(parts) >= 2 and ("wireless" in parts[1] or "802-11-wireless" in parts[1]):
-                saved_conns.add(parts[0].replace("___COLON___", ":"))
+                wifi_uuids.append(parts[0])
+        if wifi_uuids:
+            det = subprocess.check_output(["nmcli", "-t", "-f", "connection.uuid,802-11-wireless.ssid", "connection", "show"] + wifi_uuids, text=True, errors="ignore", timeout=4)
+            cur_uuid = ""
+            for line in det.splitlines():
+                if line.startswith("connection.uuid:"):
+                    cur_uuid = line.split(":", 1)[1].strip()
+                elif line.startswith("802-11-wireless.ssid:"):
+                    s_val = line.split(":", 1)[1]
+                    if cur_uuid and s_val and s_val not in saved_map:
+                        saved_map[s_val] = cur_uuid
     except Exception:
         pass
 
     try:
-        devs = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], text=True, timeout=3).strip().split("\\n")
+        devs = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], text=True, timeout=3)
         priority = {"connected": 4, "connecting": 3, "disconnected": 2, "unavailable": 1}
         best_score = 0
-        for d in devs:
-            parts = d.split(":")
+        for d in devs.splitlines():
+            if not d:
+                continue
+            parts = split_nmcli(d)
             if len(parts) >= 3 and parts[1] == "ethernet":
                 dev_name = parts[0]
                 st = parts[2].lower()
                 if "(" in st:
-                    st = st.split("(")[0].strip()
+                    st = st.split("(", 1)[0].strip()
                 score = priority.get(st, 1)
                 if score > best_score:
                     best_score = score
                     eth_dev = dev_name
                     eth_state = st
-                    eth_conn = st in ("connected", "connecting")
+                    eth_conn = (st == "connected")
+                    eth_connecting = (st == "connecting")
     except Exception:
         pass
 
     if wifi_on:
         try:
-            ap_out = subprocess.check_output(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "${rescanFlag}"], text=True, errors="ignore", timeout=${cmdTimeout}).strip().split("\\n")
+            ap_out = subprocess.check_output(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY,BSSID", "dev", "wifi", "list", "--rescan", rescan_flag], text=True, errors="ignore", timeout=cmd_timeout)
             seen = {}
-            for line in ap_out:
+            for line in ap_out.splitlines():
                 if not line:
                     continue
-                parts = line.replace("\\\\:", "___COLON___").split(":")
-                parts = [p.replace("___COLON___", ":") for p in parts]
-                if len(parts) >= 4:
+                parts = split_nmcli(line)
+                if len(parts) >= 5:
                     in_use = (parts[0].strip() == "*")
                     ssid = parts[1].strip()
                     if not ssid:
                         continue
                     signal = int(parts[2]) if parts[2].strip().isdigit() else 0
                     sec = parts[3].strip()
+                    bssid = parts[4].strip()
                     entry = {
                         "ssid": ssid,
                         "signal": signal,
                         "security": sec if (sec and sec != "--") else "Open",
                         "in_use": in_use,
-                        "saved": ssid in saved_conns
+                        "saved": ssid in saved_map,
+                        "saved_uuid": saved_map.get(ssid, ""),
+                        "bssid": bssid
                     }
                     if ssid not in seen or in_use or (not seen[ssid]["in_use"] and signal > seen[ssid]["signal"]):
                         seen[ssid] = entry
@@ -380,8 +444,11 @@ def get_net():
             pass
 
     res = {
+        "fetch_id": fetch_id,
+        "gen": gen,
         "wifi_enabled": wifi_on,
         "eth_connected": eth_conn,
+        "eth_connecting": eth_connecting,
         "eth_state": eth_state,
         "eth_dev": eth_dev,
         "networks": networks
@@ -399,107 +466,340 @@ def get_net():
 
 print(json.dumps(get_net()))
 `
+        netFetcher.environment = {
+            QS_FETCH_ID: String(reqId),
+            QS_GEN: String(gen),
+            QS_RESCAN: rescanFlag,
+            QS_TIMEOUT: String(cmdTimeout)
+        }
         netFetcher.command = ["python3", "-c", pyScript]
         netFetcher.running = true
     }
 
     Process {
         id: wifiConnectProcess
-        property string targetSsid: ""
-        stdout: StdioCollector { id: connectStdout }
-        stderr: StdioCollector { id: connectStderr }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let raw = text.trim()
+                if (raw === "") return
+                try {
+                    let res = JSON.parse(raw)
+                    if (Number(res.req_id) !== root.connectRequestId) return
 
-        onExited: (code, exitStatus) => {
-            let errText = connectStderr.text.trim()
-            let outText = connectStdout.text.trim()
-            let rawMsg = errText ? errText : outText
-
-            if (code === 0) {
-                root.connectErrorMsg = ""
-                root.errorSsid = ""
-                root.connectingSsid = ""
-                root.expandedSsid = ""
-                fetchNetworkStatus(false)
-            } else {
-                root.connectingSsid = ""
-                root.errorSsid = targetSsid
-                root.expandedSsid = targetSsid
-
-                if (code === 124) {
-                    root.connectErrorMsg = "Connection timed out"
-                } else {
-                    let cleaned = rawMsg.replace(/^Error:\s*/i, "").replace(/^Failed to add\/activate connection:\s*/i, "").split("\n")[0]
-                    root.connectErrorMsg = cleaned ? cleaned : "Connection failed"
-                }
+                    if (res.ok) {
+                        root.connectErrorMsg = ""
+                        root.errorSsid = ""
+                        root.connectingSsid = ""
+                        root.expandedSsid = ""
+                        root.stateGeneration += 1
+                        root.fetchNetworkStatus(false)
+                    } else {
+                        root.connectingSsid = ""
+                        root.errorSsid = String(res.ssid || "")
+                        root.expandedSsid = String(res.ssid || "")
+                        root.connectErrorMsg = String(res.error || "Connection failed")
+                    }
+                } catch (e) {}
             }
         }
     }
 
-    function connectWifi(ssid, password, isSaved) {
+    function connectWifi(ssid, password, savedUuid, bssid, isProtected) {
         if (!ssid) return
+        let pw = password ? String(password) : ""
+        let uuidStr = savedUuid ? String(savedUuid) : ""
+
+        if (isProtected && pw.length === 0 && uuidStr.length === 0) {
+            root.errorSsid = ssid
+            root.expandedSsid = ssid
+            root.connectErrorMsg = "Password is required"
+            return
+        }
+
+        root.connectRequestId += 1
+        let reqId = root.connectRequestId
         root.connectingSsid = ssid
         root.connectErrorMsg = ""
         root.errorSsid = ""
 
         wifiConnectProcess.running = false
-        wifiConnectProcess.targetSsid = ssid
 
-        let safeSsid = ssid.replace(/'/g, "'\\''")
-        let safePass = password ? password.replace(/'/g, "'\\''") : ""
+        let pyConnect = `import json, os, subprocess, uuid
 
-        let cmd = ""
-        if (safePass.length > 0) {
-            cmd = "nmcli connection delete id '" + safeSsid + "' >/dev/null 2>&1 || true; " +
-                  "timeout 20 nmcli dev wifi connect '" + safeSsid + "' password '" + safePass + "'"
-        } else if (isSaved) {
-            cmd = "timeout 15 nmcli connection up id '" + safeSsid + "' >/dev/null 2>&1 || " +
-                  "timeout 20 nmcli dev wifi connect '" + safeSsid + "'"
-        } else {
-            cmd = "timeout 20 nmcli dev wifi connect '" + safeSsid + "'"
+req_id = int(os.environ.get("QS_REQ_ID", "0"))
+ssid = os.environ.get("QS_SSID", "")
+bssid = os.environ.get("QS_BSSID", "")
+password = os.environ.get("QS_PASS", "")
+saved_uuid = os.environ.get("QS_UUID", "")
+is_protected = os.environ.get("QS_PROTECTED", "0") == "1"
+
+reserved = {"password", "wep-key-type", "ifname", "bssid", "name", "private", "hidden"}
+
+def split_nmcli(line):
+    fields = []
+    buf = []
+    i = 0
+    n = len(line)
+    bs = chr(92)
+    while i < n:
+        ch = line[i]
+        if ch == bs and i + 1 < n:
+            buf.append(line[i + 1])
+            i += 2
+        elif ch == ":":
+            fields.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(ch)
+            i += 1
+    fields.append("".join(buf))
+    return fields
+
+def find_uuid_by_name(name):
+    try:
+        out = subprocess.check_output(["nmcli", "-t", "-f", "UUID,NAME", "connection", "show"], text=True, errors="ignore", timeout=5)
+        for line in out.splitlines():
+            parts = split_nmcli(line)
+            if len(parts) >= 2 and parts[1] == name:
+                return parts[0]
+    except Exception:
+        pass
+    return ""
+
+def clean_err(stderr_text, stdout_text):
+    lines = []
+    for raw in (stderr_text + chr(10) + stdout_text).splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low.startswith("password (") or low.startswith("warning:"):
+            continue
+        if low.startswith("error:"):
+            s = s[6:].strip()
+        prefix = "failed to add/activate connection:"
+        if s.lower().startswith(prefix):
+            s = s[len(prefix):].strip()
+        if s:
+            lines.append(s)
+    return lines[0] if lines else "Connection failed"
+
+result = {"req_id": req_id, "ssid": ssid, "ok": False, "error": ""}
+
+try:
+    use_bssid = bool(bssid) and (ssid.startswith("-") or ssid.lower() in reserved)
+    target = bssid if use_bssid else ssid
+
+    if password:
+        tmp_name = "qs-wifi-" + uuid.uuid4().hex[:8]
+        cmd = ["nmcli", "--colors", "no", "--wait", "20", "--ask", "device", "wifi", "connect", target, "name", tmp_name]
+        try:
+            proc = subprocess.run(cmd, input=password + chr(10), capture_output=True, text=True, timeout=25)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["nmcli", "connection", "delete", "id", tmp_name], capture_output=True, timeout=5)
+            result["error"] = "Connection timed out"
+            print(json.dumps(result))
+            raise SystemExit(0)
+
+        if proc.returncode == 0:
+            new_uuid = find_uuid_by_name(tmp_name)
+            if new_uuid:
+                if use_bssid:
+                    subprocess.run(["nmcli", "connection", "modify", "uuid", new_uuid, "802-11-wireless.bssid", ""], capture_output=True, timeout=5)
+                if saved_uuid and saved_uuid != new_uuid:
+                    subprocess.run(["nmcli", "connection", "delete", "uuid", saved_uuid], capture_output=True, timeout=5)
+                subprocess.run(["nmcli", "connection", "modify", "uuid", new_uuid, "connection.id", ssid], capture_output=True, timeout=5)
+            result["ok"] = True
+        else:
+            subprocess.run(["nmcli", "connection", "delete", "id", tmp_name], capture_output=True, timeout=5)
+            result["error"] = clean_err(proc.stderr or "", proc.stdout or "")
+    elif saved_uuid:
+        try:
+            proc = subprocess.run(["nmcli", "--colors", "no", "--wait", "20", "connection", "up", "uuid", saved_uuid], capture_output=True, text=True, timeout=25)
+        except subprocess.TimeoutExpired:
+            result["error"] = "Connection timed out"
+            print(json.dumps(result))
+            raise SystemExit(0)
+
+        if proc.returncode == 0:
+            result["ok"] = True
+        else:
+            result["error"] = clean_err(proc.stderr or "", proc.stdout or "")
+    elif not is_protected:
+        tmp_name = "qs-wifi-" + uuid.uuid4().hex[:8]
+        cmd = ["nmcli", "--colors", "no", "--wait", "20", "device", "wifi", "connect", target, "name", tmp_name]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["nmcli", "connection", "delete", "id", tmp_name], capture_output=True, timeout=5)
+            result["error"] = "Connection timed out"
+            print(json.dumps(result))
+            raise SystemExit(0)
+
+        if proc.returncode == 0:
+            new_uuid = find_uuid_by_name(tmp_name)
+            if new_uuid:
+                if use_bssid:
+                    subprocess.run(["nmcli", "connection", "modify", "uuid", new_uuid, "802-11-wireless.bssid", ""], capture_output=True, timeout=5)
+                subprocess.run(["nmcli", "connection", "modify", "uuid", new_uuid, "connection.id", ssid], capture_output=True, timeout=5)
+            result["ok"] = True
+        else:
+            subprocess.run(["nmcli", "connection", "delete", "id", tmp_name], capture_output=True, timeout=5)
+            result["error"] = clean_err(proc.stderr or "", proc.stdout or "")
+    else:
+        result["error"] = "Password is required"
+except SystemExit:
+    raise
+except Exception as exc:
+    result["error"] = str(exc) or "Connection failed"
+
+print(json.dumps(result))
+`
+        wifiConnectProcess.environment = {
+            QS_REQ_ID: String(reqId),
+            QS_SSID: ssid,
+            QS_BSSID: bssid ? String(bssid) : "",
+            QS_PASS: pw,
+            QS_UUID: uuidStr,
+            QS_PROTECTED: isProtected ? "1" : "0"
         }
-
-        wifiConnectProcess.command = ["bash", "-c", cmd]
+        wifiConnectProcess.command = ["python3", "-c", pyConnect]
         wifiConnectProcess.running = true
     }
 
     function disconnectWifi() {
-        exec("nmcli dev disconnect $(nmcli -t -f DEVICE,TYPE dev | grep -i ':wifi' | head -n 1 | cut -d: -f1)")
+        root.stateGeneration += 1
         root.expandedSsid = ""
+        for (let i = 0; i < wifiModel.count; i++) {
+            if (wifiModel.get(i).in_use) {
+                wifiModel.setProperty(i, "in_use", false)
+            }
+        }
+        let pyDisc = `import subprocess
+def split_nmcli(line):
+    fields, buf, i, n, bs = [], [], 0, len(line), chr(92)
+    while i < n:
+        ch = line[i]
+        if ch == bs and i + 1 < n:
+            buf.append(line[i + 1]); i += 2
+        elif ch == ":":
+            fields.append("".join(buf)); buf = []; i += 1
+        else:
+            buf.append(ch); i += 1
+    fields.append("".join(buf))
+    return fields
+try:
+    out = subprocess.check_output(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], text=True, timeout=3)
+    for line in out.splitlines():
+        parts = split_nmcli(line)
+        if len(parts) >= 3 and parts[1] == "wifi":
+            st = parts[2].lower().split("(", 1)[0].strip()
+            if st in ("connected", "connecting"):
+                subprocess.run(["nmcli", "device", "disconnect", parts[0]], timeout=5)
+except Exception:
+    pass
+`
+        root.execArgs(["python3", "-c", pyDisc])
         refreshTimer.restart()
     }
 
-    function forgetWifi(ssid) {
-        if (!ssid) return
-        let safeSsid = ssid.replace(/'/g, "'\\''")
-        exec("nmcli connection delete id '" + safeSsid + "'")
+    function forgetWifi(ssid, savedUuid) {
+        if (!ssid && !savedUuid) return
+        root.stateGeneration += 1
         root.expandedSsid = ""
         root.errorSsid = ""
         root.connectErrorMsg = ""
+
+        for (let i = 0; i < wifiModel.count; i++) {
+            if (wifiModel.get(i).ssid === ssid) {
+                wifiModel.setProperty(i, "saved", false)
+                wifiModel.setProperty(i, "saved_uuid", "")
+                wifiModel.setProperty(i, "in_use", false)
+                break
+            }
+        }
+
+        let pyForget = `import subprocess, sys
+target_ssid = sys.argv[1]
+target_uuid = sys.argv[2]
+def split_nmcli(line):
+    fields, buf, i, n, bs = [], [], 0, len(line), chr(92)
+    while i < n:
+        ch = line[i]
+        if ch == bs and i + 1 < n:
+            buf.append(line[i + 1]); i += 2
+        elif ch == ":":
+            fields.append("".join(buf)); buf = []; i += 1
+        else:
+            buf.append(ch); i += 1
+    fields.append("".join(buf))
+    return fields
+to_delete = set()
+if target_uuid:
+    to_delete.add(target_uuid)
+try:
+    c_out = subprocess.check_output(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"], text=True, errors="ignore", timeout=3)
+    wifi_uuids = [split_nmcli(l)[0] for l in c_out.splitlines() if l and len(split_nmcli(l)) >= 2 and ("wireless" in split_nmcli(l)[1] or "802-11-wireless" in split_nmcli(l)[1])]
+    if wifi_uuids and target_ssid:
+        det = subprocess.check_output(["nmcli", "-t", "-f", "connection.uuid,802-11-wireless.ssid", "connection", "show"] + wifi_uuids, text=True, errors="ignore", timeout=4)
+        cur_uuid = ""
+        for line in det.splitlines():
+            if line.startswith("connection.uuid:"):
+                cur_uuid = line.split(":", 1)[1].strip()
+            elif line.startswith("802-11-wireless.ssid:"):
+                if cur_uuid and line.split(":", 1)[1] == target_ssid:
+                    to_delete.add(cur_uuid)
+except Exception:
+    pass
+for u in to_delete:
+    subprocess.run(["nmcli", "connection", "delete", "uuid", u], timeout=5)
+`
+        root.execArgs(["python3", "-c", pyForget, ssid ? String(ssid) : "", savedUuid ? String(savedUuid) : ""])
         refreshTimer.restart()
     }
 
     function toggleWifi() {
+        root.stateGeneration += 1
+        wifiEnableRescanTimer.stop()
+        refreshTimer.stop()
+
         if (root.wifiEnabled) {
             root.wifiEnabled = false
             root.expandedSsid = ""
+            root.errorSsid = ""
+            root.connectErrorMsg = ""
             wifiModel.clear()
-            exec("nmcli radio wifi off")
+            root.execArgs(["nmcli", "radio", "wifi", "off"])
+            refreshTimer.restart()
         } else {
             root.wifiEnabled = true
-            exec("nmcli radio wifi on")
-            refreshTimer.restart()
+            root.isScanning = true
+            root.execArgs(["nmcli", "radio", "wifi", "on"])
+            wifiEnableRescanTimer.restart()
         }
     }
 
     function toggleEthernet() {
-        if (!root.ethDev) return
+        if (!root.ethAvailable || root.ethConnecting) return
+
+        root.stateGeneration += 1
+        let dev = root.ethDev
 
         if (root.ethConnected) {
             root.ethConnected = false
+            root.ethConnecting = false
             root.ethState = "disconnected"
-            exec("nmcli device disconnect '" + root.ethDev + "'")
+            root.execArgs(["nmcli", "device", "disconnect", dev])
         } else {
-            exec("nmcli device set '" + root.ethDev + "' managed yes && nmcli device connect '" + root.ethDev + "'")
+            root.ethConnecting = true
+            root.ethState = "connecting"
+            let pyEthUp = `import subprocess, sys
+dev = sys.argv[1]
+subprocess.run(["nmcli", "device", "set", dev, "managed", "yes"], timeout=4)
+subprocess.run(["nmcli", "device", "connect", dev], timeout=10)
+`
+            root.execArgs(["python3", "-c", pyEthUp, dev])
         }
         refreshTimer.restart()
     }
@@ -513,29 +813,36 @@ print(json.dumps(get_net()))
 
     function getEthSubtitle() {
         if (root.ethConnected) return root.ethDev ? root.ethDev : "Connected"
+        if (root.ethConnecting) return "Connecting..."
         if (root.ethState === "disconnected") return "Disconnected"
         return "Unplugged"
     }
 
     Timer {
         id: refreshTimer
-        interval: 1100
+        interval: 1200
+        running: false
+        repeat: false
+        onTriggered: root.fetchNetworkStatus(false)
+    }
+
+    Timer {
+        id: wifiEnableRescanTimer
+        interval: 2600
         running: false
         repeat: false
         onTriggered: {
-            root.fetchFastState()
-            root.fetchNetworkStatus(false)
+            if (root.wifiEnabled) {
+                root.fetchNetworkStatus(true)
+            }
         }
     }
 
     Timer {
         interval: 7000
-        running: root.expandedSsid === "" && root.connectingSsid === "" && !root.isScanning
+        running: !root.isClosing && root.expandedSsid === "" && root.connectingSsid === "" && !root.isScanning
         repeat: true
-        onTriggered: {
-            root.fetchFastState()
-            root.fetchNetworkStatus(false)
-        }
+        onTriggered: root.fetchNetworkStatus(false)
     }
 
     Variants {
@@ -549,30 +856,39 @@ print(json.dumps(get_net()))
             property bool isTargetMonitor: modelData && modelData.name === root.targetMonitorName
             visible: modelData !== null && root.targetMonitorName !== "" && isTargetMonitor && !root.isClosing
 
+            property int animPad: 12
             property int cardWidth: 450
-            property int cardHeight: 650
+            property int cardHeight: screen ? Math.max(300, Math.min(650, screen.height - 40)) : 650
+
+            function startEntrance() {
+                container.forceActiveFocus()
+                if (root.animEnabled) {
+                    container.shown = false
+                    container.settled = false
+                    enterTriggerTimer.restart()
+                    settleTimer.restart()
+                } else {
+                    enterTriggerTimer.stop()
+                    settleTimer.stop()
+                    container.shown = true
+                    container.settled = true
+                }
+            }
 
             onVisibleChanged: {
                 if (visible && isTargetMonitor) {
-                    container.forceActiveFocus()
+                    startEntrance()
+                } else {
+                    enterTriggerTimer.stop()
+                    settleTimer.stop()
+                    container.shown = false
+                    container.settled = false
                 }
-            }
-
-            onIsTargetMonitorChanged: {
-                if (isTargetMonitor) {
-                    container.forceActiveFocus()
-                }
-            }
-
-            Shortcut {
-                sequence: "Escape"
-                context: Qt.ApplicationShortcut
-                onActivated: root.quitApp()
             }
 
             WlrLayershell.namespace: "qs-network-center"
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (visible && isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             exclusiveZone: -1
 
             anchors {
@@ -586,12 +902,15 @@ print(json.dumps(get_net()))
             }
 
             implicitWidth: cardWidth
-            implicitHeight: cardHeight
+            implicitHeight: cardHeight + animPad
             color: "transparent"
 
             Item {
                 id: container
-                anchors.fill: parent
+                x: 0
+                y: 0
+                width: win.cardWidth
+                height: win.cardHeight
                 focus: isTargetMonitor
                 enabled: !root.isClosing
 
@@ -603,9 +922,9 @@ print(json.dumps(get_net()))
                 layer.smooth: true
 
                 Component.onCompleted: {
-                    enterTriggerTimer.start()
-                    settleTimer.start()
-                    if (isTargetMonitor) forceActiveFocus()
+                    if (win.visible && isTargetMonitor) {
+                        win.startEntrance()
+                    }
                 }
 
                 Keys.onEscapePressed: (event) => {
@@ -619,7 +938,11 @@ print(json.dumps(get_net()))
                     id: enterTriggerTimer
                     interval: 16
                     repeat: false
-                    onTriggered: container.shown = true
+                    onTriggered: {
+                        if (win.visible && !root.isClosing) {
+                            container.shown = true
+                        }
+                    }
                 }
 
                 Timer {
@@ -633,7 +956,7 @@ print(json.dumps(get_net()))
                 scale: panelVisible ? 1.0 : 0.94
 
                 transform: Translate {
-                    y: container.panelVisible ? 0 : 12
+                    y: container.panelVisible ? 0 : win.animPad
 
                     Behavior on y {
                         NumberAnimation {
@@ -1087,14 +1410,23 @@ print(json.dumps(get_net()))
                             Layout.fillWidth: true
                             Layout.preferredHeight: 56
                             radius: Math.max(10, root.themeRounding - 6)
+                            opacity: root.ethAvailable ? 1.0 : 0.65
                             color: root.ethConnected
                                    ? root.mixColor(root.themeBackground, root.themePrimary, 0.20, 0.62)
-                                   : (ethBtnMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface)
+                                   : ((root.ethAvailable && !root.ethConnecting && ethBtnMouse.containsMouse) ? root.themeSurfaceHover : root.themeSurface)
                             border.width: 1
-                            border.color: root.ethConnected ? Qt.alpha(root.themePrimary, 0.65) : (ethBtnMouse.containsMouse ? Qt.alpha(root.themePrimary, 0.40) : Qt.rgba(255, 255, 255, 0.12))
+                            border.color: root.ethConnected
+                                          ? Qt.alpha(root.themePrimary, 0.65)
+                                          : ((root.ethAvailable && !root.ethConnecting && ethBtnMouse.containsMouse) ? Qt.alpha(root.themePrimary, 0.40) : Qt.rgba(255, 255, 255, 0.12))
                             antialiasing: true
-                            scale: (root.ethDev !== "" && ethBtnMouse.pressed) ? 0.97 : ((root.ethDev !== "" && ethBtnMouse.containsMouse) ? 1.015 : 1.0)
+                            scale: (root.ethAvailable && !root.ethConnecting && ethBtnMouse.pressed) ? 0.97 : ((root.ethAvailable && !root.ethConnecting && ethBtnMouse.containsMouse) ? 1.015 : 1.0)
 
+                            Behavior on opacity {
+                                NumberAnimation {
+                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    easing.type: animStyle.smoothEasing
+                                }
+                            }
                             Behavior on scale {
                                 NumberAnimation {
                                     duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
@@ -1117,8 +1449,9 @@ print(json.dumps(get_net()))
                             MouseArea {
                                 id: ethBtnMouse
                                 anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: root.ethDev !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                enabled: root.ethAvailable && !root.ethConnecting
+                                hoverEnabled: root.ethAvailable && !root.ethConnecting
+                                cursorShape: (root.ethAvailable && !root.ethConnecting) ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: root.toggleEthernet()
                             }
 
@@ -1153,7 +1486,7 @@ print(json.dumps(get_net()))
                                         anchors.centerIn: parent
                                         text: root.ethConnected ? "󰈀" : "󰈂"
                                         font.family: root.iconFontFamily
-                                        color: root.ethConnected ? root.themePrimary : root.themeTextMuted
+                                        color: (root.ethConnected || root.ethConnecting) ? root.themePrimary : root.themeTextMuted
                                         font.pixelSize: 16
                                         Behavior on color {
                                             ColorAnimation {
@@ -1180,7 +1513,7 @@ print(json.dumps(get_net()))
 
                                     Text {
                                         text: root.getEthSubtitle()
-                                        color: root.ethConnected ? root.themePrimary : root.themeTextMuted
+                                        color: (root.ethConnected || root.ethConnecting) ? root.themePrimary : root.themeTextMuted
                                         font.family: root.fontFamily
                                         font.pixelSize: 10
                                         font.weight: Font.Medium
@@ -1224,7 +1557,7 @@ print(json.dumps(get_net()))
                                         height: 14
                                         radius: 7
                                         anchors.verticalCenter: parent.verticalCenter
-                                        x: root.ethConnected ? 19 : 3
+                                        x: root.ethConnected ? 19 : (root.ethConnecting ? 11 : 3)
                                         color: root.ethConnected ? "#0d0e11" : root.themeTextMuted
                                         antialiasing: true
 
@@ -1345,14 +1678,14 @@ print(json.dumps(get_net()))
                                         property: "opacity"
                                         from: 0.0
                                         to: 1.0
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        duration: (root.listTransitionsEnabled && root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                         easing.type: animStyle.smoothEasing
                                     }
                                     NumberAnimation {
                                         property: "scale"
                                         from: 0.96
                                         to: 1.0
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                        duration: (root.listTransitionsEnabled && root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
                                         easing.type: animStyle.expoEasing
                                     }
                                 }
@@ -1363,13 +1696,13 @@ print(json.dumps(get_net()))
                                     NumberAnimation {
                                         property: "opacity"
                                         to: 0.0
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        duration: (root.listTransitionsEnabled && root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                         easing.type: animStyle.smoothEasing
                                     }
                                     NumberAnimation {
                                         property: "scale"
                                         to: 0.96
-                                        duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                        duration: (root.listTransitionsEnabled && root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
                                         easing.type: animStyle.smoothEasing
                                     }
                                 }
@@ -1378,7 +1711,7 @@ print(json.dumps(get_net()))
                             displaced: Transition {
                                 NumberAnimation {
                                     properties: "x,y"
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    duration: (root.listTransitionsEnabled && root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
                                     easing.type: animStyle.expoEasing
                                 }
                             }
@@ -1407,8 +1740,12 @@ print(json.dumps(get_net()))
                                     property bool showPassword: false
 
                                     onIsExpandedChanged: {
-                                        if (isExpanded && !isConnected && isProtected) {
+                                        if (isExpanded && !isConnected && isProtected && !isSaved) {
                                             passFocusTimer.restart()
+                                        } else if (!isExpanded) {
+                                            passFocusTimer.stop()
+                                            passInput.text = ""
+                                            showPassword = false
                                         }
                                     }
 
@@ -1430,13 +1767,6 @@ print(json.dumps(get_net()))
                                         NumberAnimation {
                                             duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
                                             easing.type: animStyle.smoothEasing
-                                        }
-                                    }
-
-                                    Behavior on height {
-                                        NumberAnimation {
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
-                                            easing.type: animStyle.expoEasing
                                         }
                                     }
 
@@ -1470,7 +1800,7 @@ print(json.dumps(get_net()))
                                         anchors.right: parent.right
                                         anchors.top: parent.top
                                         anchors.margins: 12
-                                        spacing: 10
+                                        spacing: 0
 
                                         Item {
                                             Layout.fillWidth: true
@@ -1616,14 +1946,8 @@ print(json.dumps(get_net()))
                                                 hoverEnabled: true
                                                 cursorShape: Qt.PointingHandCursor
                                                 onClicked: {
-                                                    if (card.isConnected || card.isSaved) {
-                                                        if (!card.isConnected && card.isSaved && !card.hasError && root.expandedSsid !== model.ssid) {
-                                                            root.connectWifi(model.ssid, "", true)
-                                                        } else {
-                                                            root.expandedSsid = (root.expandedSsid === model.ssid) ? "" : model.ssid
-                                                        }
-                                                    } else if (!card.isProtected && !card.hasError) {
-                                                        root.connectWifi(model.ssid, "", false)
+                                                    if (!card.isConnected && !card.isSaved && !card.isProtected && !card.hasError) {
+                                                        root.connectWifi(model.ssid, "", "", model.bssid, false)
                                                     } else {
                                                         root.expandedSsid = (root.expandedSsid === model.ssid) ? "" : model.ssid
                                                     }
@@ -1631,12 +1955,20 @@ print(json.dumps(get_net()))
                                             }
                                         }
 
-                                        ColumnLayout {
-                                            id: expandedContent
+                                        Item {
+                                            id: expandedWrapper
                                             Layout.fillWidth: true
-                                            visible: card.isExpanded
+                                            Layout.preferredHeight: card.isExpanded ? (expandedContent.implicitHeight + 10) : 0
                                             opacity: card.isExpanded ? 1.0 : 0.0
-                                            spacing: 10
+                                            visible: Layout.preferredHeight > 0.5 || opacity > 0.01
+                                            clip: true
+
+                                            Behavior on Layout.preferredHeight {
+                                                NumberAnimation {
+                                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                                    easing.type: animStyle.expoEasing
+                                                }
+                                            }
 
                                             Behavior on opacity {
                                                 NumberAnimation {
@@ -1645,132 +1977,187 @@ print(json.dumps(get_net()))
                                                 }
                                             }
 
-                                            Rectangle {
-                                                Layout.fillWidth: true
-                                                Layout.preferredHeight: 1
-                                                color: Qt.rgba(255, 255, 255, 0.12)
-                                            }
-
-                                            RowLayout {
-                                                visible: card.isConnected || card.isSaved
-                                                Layout.fillWidth: true
-                                                spacing: 8
-
-                                                Item { Layout.fillWidth: true }
-
-                                                Rectangle {
-                                                    visible: card.isSaved
-                                                    Layout.preferredWidth: forgetText.implicitWidth + 22
-                                                    Layout.preferredHeight: 32
-                                                    radius: forgetBtnMouse.containsMouse ? 10 : 8
-                                                    color: forgetBtnMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.14) : Qt.rgba(0, 0, 0, 0.45)
-                                                    border.width: 1
-                                                    border.color: forgetBtnMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.30) : Qt.rgba(255, 255, 255, 0.12)
-                                                    antialiasing: true
-                                                    scale: forgetBtnMouse.pressed ? 0.94 : (forgetBtnMouse.containsMouse ? 1.04 : 1.0)
-
-                                                    Behavior on scale {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on radius {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on border.color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        id: forgetText
-                                                        anchors.centerIn: parent
-                                                        text: "Forget"
-                                                        color: root.themeText
-                                                        font.family: root.fontFamily
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.Bold
-                                                    }
-
-                                                    MouseArea {
-                                                        id: forgetBtnMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: root.forgetWifi(model.ssid)
-                                                    }
-                                                }
-
-                                                Rectangle {
-                                                    visible: card.isConnected
-                                                    Layout.preferredWidth: discText.implicitWidth + 24
-                                                    Layout.preferredHeight: 32
-                                                    radius: disconnectBtnMouse.containsMouse ? 10 : 8
-                                                    color: disconnectBtnMouse.containsMouse
-                                                           ? Qt.rgba(0.93, 0.26, 0.26, 0.35)
-                                                           : Qt.rgba(0.93, 0.26, 0.26, 0.22)
-                                                    border.width: 1
-                                                    border.color: "#ff6b6b"
-                                                    antialiasing: true
-                                                    scale: disconnectBtnMouse.pressed ? 0.94 : (disconnectBtnMouse.containsMouse ? 1.04 : 1.0)
-
-                                                    Behavior on scale {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on radius {
-                                                        NumberAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-                                                    Behavior on color {
-                                                        ColorAnimation {
-                                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
-                                                            easing.type: animStyle.smoothEasing
-                                                        }
-                                                    }
-
-                                                    Text {
-                                                        id: discText
-                                                        anchors.centerIn: parent
-                                                        text: "Disconnect"
-                                                        color: "#ff6b6b"
-                                                        font.family: root.fontFamily
-                                                        font.pixelSize: 11
-                                                        font.weight: Font.Bold
-                                                    }
-
-                                                    MouseArea {
-                                                        id: disconnectBtnMouse
-                                                        anchors.fill: parent
-                                                        hoverEnabled: true
-                                                        cursorShape: Qt.PointingHandCursor
-                                                        onClicked: root.disconnectWifi()
-                                                    }
-                                                }
-                                            }
-
                                             ColumnLayout {
-                                                visible: !card.isConnected && card.isProtected
-                                                Layout.fillWidth: true
-                                                spacing: 8
+                                                id: expandedContent
+                                                anchors.left: parent.left
+                                                anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.topMargin: 10
+                                                spacing: 10
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 1
+                                                    color: Qt.rgba(255, 255, 255, 0.12)
+                                                }
 
                                                 RowLayout {
+                                                    visible: card.isConnected || card.isSaved || (!card.isProtected && card.hasError)
+                                                    Layout.fillWidth: true
+                                                    spacing: 8
+
+                                                    Item { Layout.fillWidth: true }
+
+                                                    Rectangle {
+                                                        visible: card.isSaved
+                                                        Layout.preferredWidth: forgetText.implicitWidth + 22
+                                                        Layout.preferredHeight: 32
+                                                        radius: forgetBtnMouse.containsMouse ? 10 : 8
+                                                        color: forgetBtnMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.14) : Qt.rgba(0, 0, 0, 0.45)
+                                                        border.width: 1
+                                                        border.color: forgetBtnMouse.containsMouse ? Qt.rgba(255, 255, 255, 0.30) : Qt.rgba(255, 255, 255, 0.12)
+                                                        antialiasing: true
+                                                        scale: forgetBtnMouse.pressed ? 0.94 : (forgetBtnMouse.containsMouse ? 1.04 : 1.0)
+
+                                                        Behavior on scale {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on radius {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on color {
+                                                            ColorAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on border.color {
+                                                            ColorAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            id: forgetText
+                                                            anchors.centerIn: parent
+                                                            text: "Forget"
+                                                            color: root.themeText
+                                                            font.family: root.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                        }
+
+                                                        MouseArea {
+                                                            id: forgetBtnMouse
+                                                            anchors.fill: parent
+                                                            enabled: !card.isConnecting
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: root.forgetWifi(model.ssid, model.saved_uuid)
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: !card.isConnected && (card.isSaved || !card.isProtected)
+                                                        Layout.preferredWidth: quickConnText.implicitWidth + 24
+                                                        Layout.preferredHeight: 32
+                                                        radius: quickConnMouse.containsMouse ? 10 : 8
+                                                        color: card.isConnecting
+                                                               ? Qt.rgba(255, 255, 255, 0.16)
+                                                               : (quickConnMouse.containsMouse ? Qt.lighter(root.themePrimary, 1.08) : root.themePrimary)
+                                                        antialiasing: true
+                                                        scale: (!card.isConnecting && quickConnMouse.pressed) ? 0.94 : ((!card.isConnecting && quickConnMouse.containsMouse) ? 1.04 : 1.0)
+
+                                                        Behavior on scale {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on radius {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on color {
+                                                            ColorAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            id: quickConnText
+                                                            anchors.centerIn: parent
+                                                            text: card.isConnecting ? "Connecting" : "Connect"
+                                                            color: card.isConnecting ? root.themeText : "#0d0e11"
+                                                            font.family: root.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                        }
+
+                                                        MouseArea {
+                                                            id: quickConnMouse
+                                                            anchors.fill: parent
+                                                            enabled: !card.isConnecting
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: root.connectWifi(model.ssid, "", model.saved_uuid, model.bssid, card.isProtected)
+                                                        }
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: card.isConnected
+                                                        Layout.preferredWidth: discText.implicitWidth + 24
+                                                        Layout.preferredHeight: 32
+                                                        radius: disconnectBtnMouse.containsMouse ? 10 : 8
+                                                        color: disconnectBtnMouse.containsMouse
+                                                               ? Qt.rgba(0.93, 0.26, 0.26, 0.35)
+                                                               : Qt.rgba(0.93, 0.26, 0.26, 0.22)
+                                                        border.width: 1
+                                                        border.color: "#ff6b6b"
+                                                        antialiasing: true
+                                                        scale: disconnectBtnMouse.pressed ? 0.94 : (disconnectBtnMouse.containsMouse ? 1.04 : 1.0)
+
+                                                        Behavior on scale {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on radius {
+                                                            NumberAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.microDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+                                                        Behavior on color {
+                                                            ColorAnimation {
+                                                                duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                                                easing.type: animStyle.smoothEasing
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            id: discText
+                                                            anchors.centerIn: parent
+                                                            text: "Disconnect"
+                                                            color: "#ff6b6b"
+                                                            font.family: root.fontFamily
+                                                            font.pixelSize: 11
+                                                            font.weight: Font.Bold
+                                                        }
+
+                                                        MouseArea {
+                                                            id: disconnectBtnMouse
+                                                            anchors.fill: parent
+                                                            hoverEnabled: true
+                                                            cursorShape: Qt.PointingHandCursor
+                                                            onClicked: root.disconnectWifi()
+                                                        }
+                                                    }
+                                                }
+
+                                                RowLayout {
+                                                    visible: !card.isConnected && card.isProtected
                                                     Layout.fillWidth: true
                                                     spacing: 8
 
@@ -1811,7 +2198,12 @@ print(json.dumps(get_net()))
                                                                 selectByMouse: true
                                                                 background: Item {}
                                                                 onAccepted: {
-                                                                    root.connectWifi(model.ssid, passInput.text, card.isSaved)
+                                                                    if (passInput.text.length === 0 && !card.isSaved) {
+                                                                        root.errorSsid = model.ssid
+                                                                        root.connectErrorMsg = "Password is required"
+                                                                        return
+                                                                    }
+                                                                    root.connectWifi(model.ssid, passInput.text, model.saved_uuid, model.bssid, card.isProtected)
                                                                 }
                                                             }
 
@@ -1892,7 +2284,7 @@ print(json.dumps(get_net()))
                                                         Text {
                                                             id: connectBtnText
                                                             anchors.centerIn: parent
-                                                            text: card.isConnecting ? "Connecting" : "Connect"
+                                                            text: card.isConnecting ? "Connecting" : (card.isSaved ? "Update" : "Connect")
                                                             color: card.isConnecting ? root.themeText : "#0d0e11"
                                                             font.family: root.fontFamily
                                                             font.pixelSize: 11
@@ -1906,7 +2298,12 @@ print(json.dumps(get_net()))
                                                             hoverEnabled: true
                                                             cursorShape: Qt.PointingHandCursor
                                                             onClicked: {
-                                                                root.connectWifi(model.ssid, passInput.text, card.isSaved)
+                                                                if (passInput.text.length === 0) {
+                                                                    root.errorSsid = model.ssid
+                                                                    root.connectErrorMsg = card.isSaved ? "Enter a new password to update" : "Password is required"
+                                                                    return
+                                                                }
+                                                                root.connectWifi(model.ssid, passInput.text, model.saved_uuid, model.bssid, card.isProtected)
                                                             }
                                                         }
                                                     }

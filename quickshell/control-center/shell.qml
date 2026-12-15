@@ -30,6 +30,12 @@ Scope {
     property int animDuration: 220
     property bool isClosing: false
 
+    property bool initialMonitorReady: false
+    property bool initialFastReady: false
+    property bool initialSlowReady: false
+    property bool readyToShow: false
+    property bool layoutAnimationsActive: false
+
     QtObject {
         id: animStyle
         property int base: root.animDuration > 0 ? Math.min(root.animDuration, 260) : 220
@@ -86,24 +92,93 @@ Scope {
         Qt.quit()
     }
 
+    function checkInitialReady() {
+        if (!root.readyToShow && root.initialMonitorReady && root.initialFastReady && root.initialSlowReady) {
+            readyFallbackTimer.stop()
+            root.readyToShow = true
+        }
+    }
+
+    Timer {
+        id: readyFallbackTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (!root.readyToShow) {
+                if (root.targetMonitorName === "") {
+                    if (Hyprland.focusedMonitor && Hyprland.focusedMonitor.name) {
+                        root.targetMonitorName = Hyprland.focusedMonitor.name
+                    } else if (Quickshell.screens.length > 0) {
+                        root.targetMonitorName = Quickshell.screens[0].name
+                    }
+                }
+                root.readyToShow = true
+            }
+        }
+    }
+
     Shortcut {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
         onActivated: root.quitApp()
     }
 
-    function readJsonSync(path, fallback) {
+    function readTextSync(path) {
         var xhr = new XMLHttpRequest()
         xhr.open("GET", "file://" + path, false)
         try {
             xhr.send()
             if (xhr.status === 200 || xhr.status === 0) {
-                if (xhr.responseText.trim() !== "") {
-                    return JSON.parse(xhr.responseText)
-                }
+                return xhr.responseText
+            }
+        } catch (e) {}
+        return ""
+    }
+
+    function readJsonSync(path, fallback) {
+        let raw = readTextSync(path)
+        try {
+            if (raw.trim() !== "") {
+                return JSON.parse(raw)
             }
         } catch (e) {}
         return fallback
+    }
+
+    function applyColorConfig(content) {
+        try {
+            let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
+            if (match && match[1]) {
+                root.themeBorder = "#" + match[1]
+                root.themePrimary = "#" + match[1]
+            }
+        } catch (e) {}
+    }
+
+    function applyGeneralConfig(content) {
+        try {
+            let rMatch = content.match(/rounding\s*=\s*(\d+)/)
+            if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
+            let bMatch = content.match(/border_size\s*=\s*(\d+)/)
+            if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
+        } catch (e) {}
+    }
+
+    function applyAnimConfig(content) {
+        try {
+            let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
+            if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
+            let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
+            if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
+        } catch (e) {}
+    }
+
+    function applyModsConfig(content) {
+        try {
+            let d = JSON.parse(content)
+            if (d.toggles && Array.isArray(d.toggles) && d.toggles.length > 0) root.toggleMods = d.toggles
+        } catch (e) {}
+        root.updateInactiveMods()
     }
 
     property int procIndex: 0
@@ -162,13 +237,7 @@ Scope {
     FileView {
         id: modsFile
         path: Quickshell.env("HOME") + "/.config/quickshell/json/cc_mods.json"
-        onLoaded: {
-            try {
-                let d = JSON.parse(text())
-                if (d.toggles && Array.isArray(d.toggles) && d.toggles.length > 0) root.toggleMods = d.toggles
-            } catch (e) {}
-            root.updateInactiveMods()
-        }
+        onLoaded: root.applyModsConfig(text())
     }
 
     Process { id: saveToggleProcess }
@@ -213,16 +282,7 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/colors.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let match = content.match(/active_border\s*=\s*"rgb\(([a-fA-F0-9]{6})\)"/) || content.match(/active_border\s*=\s*"#([a-fA-F0-9]{6})"/)
-                if (match && match[1]) {
-                    root.themeBorder = "#" + match[1]
-                    root.themePrimary = "#" + match[1]
-                }
-            } catch (e) {}
-        }
+        onLoaded: root.applyColorConfig(text())
     }
 
     FileView {
@@ -230,15 +290,7 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/general.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let rMatch = content.match(/rounding\s*=\s*(\d+)/)
-                if (rMatch && rMatch[1]) root.themeRounding = parseInt(rMatch[1])
-                let bMatch = content.match(/border_size\s*=\s*(\d+)/)
-                if (bMatch && bMatch[1]) root.themeBorderSize = Math.max(2, parseInt(bMatch[1]))
-            } catch (e) {}
-        }
+        onLoaded: root.applyGeneralConfig(text())
     }
 
     FileView {
@@ -246,16 +298,7 @@ Scope {
         path: Quickshell.env("HOME") + "/.config/hypr/configs/animations.lua"
         watchChanges: true
         onFileChanged: reload()
-        onLoaded: {
-            try {
-                let content = text()
-                let enabledMatch = content.match(/animations\s*=\s*\{[\s\S]*?enabled\s*=\s*(true|false)/) || content.match(/enabled\s*=\s*(true|false)/)
-                if (enabledMatch && enabledMatch[1]) root.animEnabled = (enabledMatch[1] === "true")
-
-                let speedMatch = content.match(/speed\s*=\s*([\d.]+)/)
-                if (speedMatch && speedMatch[1]) root.animDuration = Math.round(parseFloat(speedMatch[1]) * 100)
-            } catch (e) {}
-        }
+        onLoaded: root.applyAnimConfig(text())
     }
 
     Process {
@@ -272,27 +315,24 @@ Scope {
                         root.targetMonitorName = Quickshell.screens[0].name
                     }
                 }
+                root.initialMonitorReady = true
+                root.checkInitialReady()
             }
         }
     }
 
     Component.onCompleted: {
-        if (Hyprland.focusedMonitor && Hyprland.focusedMonitor.name) {
-            root.targetMonitorName = Hyprland.focusedMonitor.name
-        } else if (Quickshell.screens.length > 0) {
-            root.targetMonitorName = Quickshell.screens[0].name
-        }
+        let home = Quickshell.env("HOME")
+
+        root.applyColorConfig(root.readTextSync(home + "/.config/hypr/configs/colors.lua"))
+        root.applyGeneralConfig(root.readTextSync(home + "/.config/hypr/configs/general.lua"))
+        root.applyAnimConfig(root.readTextSync(home + "/.config/hypr/configs/animations.lua"))
+        root.applyModsConfig(root.readTextSync(home + "/.config/quickshell/json/cc_mods.json"))
 
         root.exec("mkdir -p ~/.config/quickshell/json")
-        colorFile.reload()
-        generalFile.reload()
-        animConfigFile.reload()
-        modsFile.reload()
-        root.updateInactiveMods()
-
         sysInfoProcess.running = true
 
-        let state = readJsonSync(Quickshell.env("HOME") + "/.config/quickshell/json/cc_state.json", { dnd: false, nightLight: false })
+        let state = readJsonSync(home + "/.config/quickshell/json/cc_state.json", { dnd: false, nightLight: false })
         root.dndEnabled = state.dnd === true
         root.nightLightEnabled = state.nightLight === true
 
@@ -323,6 +363,7 @@ except Exception:
 `
         cursorMonitorProcess.command = ["python3", "-c", pyScript]
         cursorMonitorProcess.running = true
+        readyFallbackTimer.start()
     }
 
     Process { id: volSetProc }
@@ -358,6 +399,10 @@ except Exception:
                             root.volumeLevel = Math.min(1.0, parseFloat(match[1]))
                         }
                     }
+                }
+                if (!root.initialFastReady) {
+                    root.initialFastReady = true
+                    root.checkInitialReady()
                 }
             }
         }
@@ -403,6 +448,10 @@ except Exception:
                         root.mediaArt = ""
                     }
                 }
+                if (!root.initialSlowReady) {
+                    root.initialSlowReady = true
+                    root.checkInitialReady()
+                }
             }
         }
     }
@@ -414,7 +463,7 @@ except Exception:
         triggeredOnStart: true
         onTriggered: {
             if (!slowUpdateProcess.running) {
-                slowUpdateProcess.command = ["bash", "-c", "echo \"$(nmcli radio wifi 2>/dev/null):::$(rfkill list bluetooth 2>/dev/null):::$(pgrep -x hyprsunset || pgrep -x wlsunset 2>/dev/null):::$(brightnessctl -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%'):::$(playerctl status 2>/dev/null):::$(playerctl metadata title 2>/dev/null):::$(playerctl metadata artist 2>/dev/null):::$(playerctl metadata mpris:artUrl 2>/dev/null)\""]
+                slowUpdateProcess.command = ["bash", "-c", "P=$(playerctl status 2>/dev/null); if [ \"$P\" = \"Playing\" ] || [ \"$P\" = \"Paused\" ]; then M=$(playerctl metadata --format '{{title}}:::{{artist}}:::{{mpris:artUrl}}' 2>/dev/null); [ -z \"$M\" ] && M=\"::::::\"; else M=\"::::::\"; fi; echo \"$(nmcli radio wifi 2>/dev/null):::$(rfkill list bluetooth 2>/dev/null):::$(pgrep -x hyprsunset || pgrep -x wlsunset 2>/dev/null):::$(brightnessctl -m 2>/dev/null | head -n1 | cut -d, -f4 | tr -d '%'):::${P}:::${M}\""]
                 slowUpdateProcess.running = true
             }
         }
@@ -527,12 +576,13 @@ except Exception:
             required property var modelData
             screen: modelData
 
+            property int topAnimPad: Math.min(12, root.windowMarginTop)
             property bool isTargetMonitor: modelData && root.targetMonitorName !== "" && modelData.name === root.targetMonitorName
-            visible: modelData !== null && isTargetMonitor && !root.isClosing
+            visible: root.readyToShow && modelData !== null && isTargetMonitor && !root.isClosing
 
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "qs-control-center"
-            WlrLayershell.keyboardFocus: (isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: (visible && isTargetMonitor && !root.isClosing) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
             exclusiveZone: -1
 
             anchors {
@@ -541,40 +591,71 @@ except Exception:
             }
 
             margins {
-                top: root.windowMarginTop
+                top: root.windowMarginTop - topAnimPad
                 right: root.windowMarginRight
             }
 
             implicitWidth: 400
-            implicitHeight: Math.max(1, Math.round(ccContainer.height))
+            implicitHeight: Math.max(1, Math.round(Math.max(ccContainer.height, ccContainer.targetHeight))) + topAnimPad
             color: "transparent"
+
+            Timer {
+                id: enterTimer
+                interval: 16
+                repeat: false
+                onTriggered: {
+                    if (ccWindow.visible && ccWindow.isTargetMonitor && !root.isClosing) {
+                        ccContainer.shown = true
+                        layoutAnimEnableTimer.restart()
+                    }
+                }
+            }
+
+            Timer {
+                id: layoutAnimEnableTimer
+                interval: animStyle.enterDuration + 40
+                repeat: false
+                onTriggered: root.layoutAnimationsActive = true
+            }
 
             onVisibleChanged: {
                 if (visible && isTargetMonitor) {
                     ccContainer.forceActiveFocus()
+                    if (root.animEnabled) {
+                        enterTimer.restart()
+                    } else {
+                        ccContainer.shown = true
+                        root.layoutAnimationsActive = true
+                    }
+                } else if (!visible) {
+                    enterTimer.stop()
+                    layoutAnimEnableTimer.stop()
+                    ccContainer.shown = false
                 }
             }
 
             Item {
                 id: ccContainer
+                y: ccWindow.topAnimPad
                 width: 400
                 property int maxCardHeight: ccWindow.screen ? Math.max(200, ccWindow.screen.height - root.windowMarginTop - 20) : 900
-                height: Math.min(mainColumn.implicitHeight + 40, maxCardHeight)
+                property real activeTogglesHeight: {
+                    let rows = Math.ceil(root.toggleMods.length / 2)
+                    return rows > 0 ? (rows * 62 + (rows - 1) * 10) : 0
+                }
+                property real targetMainHeight: 44 + 14 + 1
+                    + (activeTogglesHeight > 0 ? (14 + activeTogglesHeight) : 0)
+                    + 14 + 100
+                    + (modernMediaCard.mediaActive ? (14 + 74) : 0)
+                    + (availControlsWrapper.showAvail ? (14 + availControlsWrapper.targetAvailHeight) : 0)
+                property real framePadding: 32 + (root.themeBorderSize + 2) * 2
+                property real targetHeight: Math.min(targetMainHeight + framePadding, maxCardHeight)
+                height: targetHeight
                 focus: isTargetMonitor
                 enabled: !root.isClosing
 
                 property bool shown: false
-                property bool settled: false
                 property bool panelVisible: shown && !root.isClosing
-
-                layer.enabled: root.animEnabled && !settled && !root.isClosing
-                layer.smooth: true
-
-                Component.onCompleted: {
-                    shown = true
-                    settleTimer.start()
-                    if (isTargetMonitor) forceActiveFocus()
-                }
 
                 Keys.onEscapePressed: (event) => {
                     if (!root.isClosing) {
@@ -583,23 +664,11 @@ except Exception:
                     }
                 }
 
-                onHeightChanged: {
-                    settled = false
-                    settleTimer.restart()
-                }
-
-                Timer {
-                    id: settleTimer
-                    interval: animStyle.morphDuration + 40
-                    repeat: false
-                    onTriggered: ccContainer.settled = true
-                }
-
                 opacity: panelVisible ? 1.0 : 0.0
                 scale: panelVisible ? 1.0 : 0.94
 
                 transform: Translate {
-                    y: ccContainer.panelVisible ? 0 : -12
+                    y: ccContainer.panelVisible ? 0 : -ccWindow.topAnimPad
 
                     Behavior on y {
                         NumberAnimation {
@@ -624,7 +693,7 @@ except Exception:
                 }
 
                 Behavior on height {
-                    enabled: root.animEnabled && !root.isClosing
+                    enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                     NumberAnimation {
                         duration: animStyle.morphDuration
                         easing.type: animStyle.expoEasing
@@ -653,7 +722,7 @@ except Exception:
                     anchors.fill: parent
                     anchors.margins: root.themeBorderSize + 2
                     contentWidth: width
-                    contentHeight: mainColumn.implicitHeight + 32
+                    contentHeight: Math.max(mainColumn.implicitHeight, ccContainer.targetMainHeight) + 32
                     interactive: contentHeight > height && !root.isDraggingVolume && !root.isDraggingBrightness && !root.editMode
                     boundsBehavior: Flickable.StopAtBounds
                     clip: true
@@ -669,19 +738,20 @@ except Exception:
                         id: mainColumn
                         x: 16
                         y: 16
-                        width: parent.width - 32
+                        width: ccContainer.width - (root.themeBorderSize + 2) * 2 - 32
                         spacing: 14
 
                         move: Transition {
                             NumberAnimation {
                                 properties: "x,y"
-                                duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
                                 easing.type: animStyle.expoEasing
                             }
                         }
 
                         RowLayout {
                             width: parent.width
+                            height: 44
                             spacing: 12
 
                             Rectangle {
@@ -991,12 +1061,14 @@ except Exception:
                         Flow {
                             id: activeTogglesFlow
                             width: parent.width
+                            height: ccContainer.activeTogglesHeight
+                            visible: root.toggleMods.length > 0
                             spacing: 10
 
                             move: Transition {
                                 NumberAnimation {
                                     properties: "x,y"
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
                                     easing.type: animStyle.expoEasing
                                 }
                             }
@@ -1006,7 +1078,7 @@ except Exception:
                                     properties: "opacity,scale"
                                     from: 0.6
                                     to: 1.0
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
@@ -1016,7 +1088,7 @@ except Exception:
 
                                 DropArea {
                                     id: toggleDropArea
-                                    width: (parent.width - 10) / 2
+                                    width: Math.floor((activeTogglesFlow.width - 10) / 2)
                                     height: 62
                                     keys: ["ccToggle"]
                                     property int dragIndex: index
@@ -1273,6 +1345,7 @@ except Exception:
 
                         Column {
                             width: parent.width
+                            height: 100
                             spacing: 8
 
                             Rectangle {
@@ -1396,7 +1469,7 @@ except Exception:
                                                 antialiasing: true
 
                                                 Behavior on width {
-                                                    enabled: !root.isDraggingVolume && root.animEnabled && !root.isClosing
+                                                    enabled: !root.isDraggingVolume && root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                                     NumberAnimation {
                                                         duration: 130
                                                         easing.type: animStyle.expoEasing
@@ -1554,7 +1627,7 @@ except Exception:
 
                                             Behavior on rotation {
                                                 NumberAnimation {
-                                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
+                                                    duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.animDuration : 0
                                                     easing.type: animStyle.smoothEasing
                                                 }
                                             }
@@ -1602,7 +1675,7 @@ except Exception:
                                                 antialiasing: true
 
                                                 Behavior on width {
-                                                    enabled: !root.isDraggingBrightness && root.animEnabled && !root.isClosing
+                                                    enabled: !root.isDraggingBrightness && root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                                     NumberAnimation {
                                                         duration: 130
                                                         easing.type: animStyle.expoEasing
@@ -1735,20 +1808,23 @@ except Exception:
                             }
 
                             Behavior on height {
+                                enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    duration: animStyle.morphDuration
                                     easing.type: animStyle.expoEasing
                                 }
                             }
                             Behavior on opacity {
+                                enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    duration: animStyle.fadeDuration
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
                             Behavior on scale {
+                                enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                    duration: animStyle.scaleDuration
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
@@ -2062,21 +2138,29 @@ except Exception:
                         Item {
                             id: availControlsWrapper
                             property bool showAvail: root.editMode && root.inactiveMods.length > 0
+                            property real inactiveFlowHeight: {
+                                let rows = Math.ceil(root.inactiveMods.length / 2)
+                                return rows > 0 ? (rows * 58 + (rows - 1) * 10) : 0
+                            }
+                            property real targetAvailHeight: root.inactiveMods.length > 0 ? (1 + 8 + 16 + 8 + inactiveFlowHeight) : 0
                             width: parent.width
-                            implicitHeight: showAvail ? availInnerCol.implicitHeight : 0
+                            implicitHeight: showAvail ? targetAvailHeight : 0
                             height: implicitHeight
                             opacity: showAvail ? 1.0 : 0.0
                             visible: height > 0.5
+                            clip: true
 
                             Behavior on implicitHeight {
+                                enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                    duration: animStyle.morphDuration
                                     easing.type: animStyle.expoEasing
                                 }
                             }
                             Behavior on opacity {
+                                enabled: root.layoutAnimationsActive && root.animEnabled && !root.isClosing
                                 NumberAnimation {
-                                    duration: (root.animEnabled && !root.isClosing) ? animStyle.fadeDuration : 0
+                                    duration: animStyle.fadeDuration
                                     easing.type: animStyle.smoothEasing
                                 }
                             }
@@ -2093,6 +2177,8 @@ except Exception:
                                 }
 
                                 Text {
+                                    height: 16
+                                    verticalAlignment: Text.AlignVCenter
                                     text: "Available Controls"
                                     color: root.themePrimary
                                     font.family: root.fontFamily
@@ -2101,13 +2187,15 @@ except Exception:
                                 }
 
                                 Flow {
+                                    id: inactiveTogglesFlow
                                     width: parent.width
+                                    height: availControlsWrapper.inactiveFlowHeight
                                     spacing: 10
 
                                     move: Transition {
                                         NumberAnimation {
                                             properties: "x,y"
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
+                                            duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.morphDuration : 0
                                             easing.type: animStyle.expoEasing
                                         }
                                     }
@@ -2117,7 +2205,7 @@ except Exception:
                                             properties: "opacity,scale"
                                             from: 0.6
                                             to: 1.0
-                                            duration: (root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
+                                            duration: (root.layoutAnimationsActive && root.animEnabled && !root.isClosing) ? animStyle.scaleDuration : 0
                                             easing.type: animStyle.smoothEasing
                                         }
                                     }
@@ -2125,7 +2213,7 @@ except Exception:
                                     Repeater {
                                         model: root.inactiveMods
                                         Rectangle {
-                                            width: (parent.width - 10) / 2
+                                            width: Math.floor((inactiveTogglesFlow.width - 10) / 2)
                                             height: 58
                                             radius: Math.max(10, root.themeRounding - 6)
                                             color: addMouse.containsMouse ? root.themeSurfaceHover : root.themeSurface
